@@ -266,7 +266,8 @@ class IsdsClient:
         if not name and last:
             name = " ".join(x for x in (_text(info, "pnFirstName"), last) if x)
         addr = ", ".join(x for x in (
-            " ".join(y for y in (_text(info, "adStreet"), _text(info, "adNumberInStreet")) if y),
+            " ".join(y for y in (_text(info, "adStreet"), "/".join(
+                z for z in (_text(info, "adNumberInMunicipality"), _text(info, "adNumberInStreet")) if z)) if y),
             _text(info, "adCity"), _text(info, "adZipCode")) if x) or None
         return BoxInfo(
             box_id=_text(info, "dbID"), name=name, box_type=_text(info, "dbType"), ico=_text(info, "ic"),

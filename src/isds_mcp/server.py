@@ -377,6 +377,9 @@ def isds_send_batch(
 
 # ============================================================== CLI
 def main(argv: list[str] | None = None) -> None:
+    import logging
+
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["set-password"] and len(argv) == 2:
         import getpass
