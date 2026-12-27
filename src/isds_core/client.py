@@ -1,6 +1,6 @@
 """Raw-XML SOAP client for ISDS (no WSDL, no zeep).
 
-Derived from the ds-isds tooling of RIHA legal. Endpoints and namespaces follow the
+Derived from the author's ds-isds tooling. Endpoints and namespaces follow the
 public ISDS web-service specification ("Provozní řád ISDS, příloha 2").
 """
 
