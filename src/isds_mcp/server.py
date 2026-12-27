@@ -18,7 +18,7 @@ import json
 import mimetypes
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -270,7 +270,7 @@ def isds_prepare_message(
     fp = hashlib.sha256(json.dumps(draft, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     draft_id = fp[:16]
     draft["fingerprint"] = fp
-    draft["created"] = datetime.now(timezone.utc).isoformat()
+    draft["created"] = datetime.now(UTC).isoformat()
     (_drafts_dir() / f"{draft_id}.json").write_text(json.dumps(draft, ensure_ascii=False, indent=1), encoding="utf-8")
     recipient = None
     try:
@@ -321,7 +321,7 @@ def _send_draft(d: dict) -> dict:
         recipient_ref=d.get("recipient_ref"), recipient_file_mark=d.get("recipient_file_mark"),
         to_hands=d.get("to_hands"), personal_delivery=bool(d.get("personal_delivery")),
     )
-    rec = {"time": datetime.now(timezone.utc).isoformat(), "fingerprint": d["fingerprint"],
+    rec = {"time": datetime.now(UTC).isoformat(), "fingerprint": d["fingerprint"],
            "profile": d["profile"], "recipient_box_id": d["recipient_box_id"], "subject": d["subject"]}
     try:
         with _client(d["profile"]) as c:

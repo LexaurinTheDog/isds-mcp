@@ -11,15 +11,16 @@ import enum
 import re
 from xml.sax.saxutils import escape
 
-
-def quoteattr(v: str) -> str:
-    return '"' + escape(v, {'"': "&quot;"}) + '"'
-
 import httpx
 from defusedxml import ElementTree as ET
 
 from .errors import IsdsAuthError, IsdsHttpError, IsdsStatusError
 from .models import Attachment, BoxInfo, DeliveryEvent, Message, MessageSummary, OutgoingMessage, status_text
+
+
+def quoteattr(v: str) -> str:
+    return '"' + escape(v, {'"': "&quot;"}) + '"'
+
 
 NS = "http://isds.czechpoint.cz/v20"
 SOAP_NS = "http://schemas.xmlsoap.org/soap/envelope/"
@@ -31,7 +32,7 @@ DM_ID_RE = re.compile(r"^[0-9]{1,20}$")
 DEFAULT_MAX_MESSAGE_BYTES = 20 * 1024 * 1024
 
 
-class Environment(str, enum.Enum):
+class Environment(enum.StrEnum):
     PROD = "prod"
     TEST = "test"
 
