@@ -1,0 +1,348 @@
+"""Raw-XML SOAP client for ISDS (no WSDL, no zeep).
+
+Derived from the ds-isds tooling of RIHA legal. Endpoints and namespaces follow the
+public ISDS web-service specification ("Provozní řád ISDS, příloha 2").
+"""
+
+from __future__ import annotations
+
+import base64
+import enum
+import re
+from xml.sax.saxutils import escape
+
+
+def quoteattr(v: str) -> str:
+    return '"' + escape(v, {'"': "&quot;"}) + '"'
+
+import httpx
+from defusedxml import ElementTree as ET
+
+from .errors import IsdsAuthError, IsdsHttpError, IsdsStatusError
+from .models import Attachment, BoxInfo, DeliveryEvent, Message, MessageSummary, OutgoingMessage, status_text
+
+NS = "http://isds.czechpoint.cz/v20"
+SOAP_NS = "http://schemas.xmlsoap.org/soap/envelope/"
+BOX_ID_RE = re.compile(r"^[a-z0-9]{7}$")
+DM_ID_RE = re.compile(r"^[0-9]{1,20}$")
+
+# Per ISDS spec the total size of one message is limited; most boxes accept 20 MB,
+# OVM recipients up to 50 MB (verify the current limit in the Provozní řád).
+DEFAULT_MAX_MESSAGE_BYTES = 20 * 1024 * 1024
+
+
+class Environment(str, enum.Enum):
+    PROD = "prod"
+    TEST = "test"
+
+    @property
+    def base_url(self) -> str:
+        return "https://ws1.mojedatovaschranka.cz" if self is Environment.PROD else "https://ws1.czebox.cz"
+
+
+SERVICE_PATHS = {
+    "operations": "/DS/dz",  # CreateMessage, MessageDownload, MessageEnvelopeDownload
+    "info": "/DS/dx",  # GetListOf*Messages, GetDeliveryInfo, MarkMessageAsDownloaded
+    "search": "/DS/df",  # FindDataBox
+    "access": "/DS/DsManage",  # GetOwnerInfoFromLogin
+}
+
+
+def _q(tag: str) -> str:
+    return f"{{{NS}}}{tag}"
+
+
+def _text(el, tag: str) -> str | None:
+    if el is None:
+        return None
+    child = el.find(_q(tag))
+    if child is not None and child.text is not None:
+        return child.text.strip() or None
+    attr = el.get(tag)
+    return attr or None
+
+
+def _int(v: str | None) -> int | None:
+    try:
+        return int(v) if v is not None else None
+    except ValueError:
+        return None
+
+
+def _bool(v: str | None) -> bool | None:
+    return None if v is None else v.strip().lower() in ("true", "1")
+
+
+def _el(tag: str, value) -> str:
+    if value is None or value == "":
+        return ""
+    if isinstance(value, bool):
+        value = "true" if value else "false"
+    return f"<v20:{tag}>{escape(str(value))}</v20:{tag}>"
+
+
+def validate_box_id(box_id: str) -> str:
+    box_id = (box_id or "").strip().lower()
+    if not BOX_ID_RE.match(box_id):
+        raise ValueError(f"Neplatné ID datové schránky '{box_id}': očekáváno 7 znaků a-z, 0-9.")
+    return box_id
+
+
+def validate_dm_id(dm_id: str) -> str:
+    dm_id = str(dm_id).strip()
+    if not DM_ID_RE.match(dm_id):
+        raise ValueError(f"Neplatné ID datové zprávy '{dm_id}': očekávána číslice.")
+    return dm_id
+
+
+class IsdsClient:
+    """Synchronous ISDS client authenticated by username + password (HTTP Basic over TLS)."""
+
+    def __init__(self, username: str, password: str, environment: Environment | str = Environment.TEST,
+                 timeout: float = 60.0, transport: httpx.BaseTransport | None = None):
+        self.environment = Environment(environment)
+        self._http = httpx.Client(
+            base_url=self.environment.base_url,
+            auth=(username, password),
+            timeout=timeout,
+            transport=transport,
+            headers={"User-Agent": "isds-mcp/0.1 (+https://github.com/LexaurinTheDog/isds-mcp)"},
+        )
+
+    def close(self) -> None:
+        self._http.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    # ------------------------------------------------------------------ transport
+    def _call(self, service: str, operation: str, body_xml: str = ""):
+        envelope = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            f'<soapenv:Envelope xmlns:soapenv="{SOAP_NS}" xmlns:v20="{NS}">'
+            f"<soapenv:Header/><soapenv:Body><v20:{operation}>{body_xml}</v20:{operation}>"
+            "</soapenv:Body></soapenv:Envelope>"
+        )
+        try:
+            r = self._http.post(SERVICE_PATHS[service], content=envelope.encode("utf-8"),
+                                headers={"Content-Type": "text/xml; charset=utf-8"})
+        except httpx.HTTPError as e:
+            raise IsdsHttpError(0, f"{operation}: spojení s ISDS selhalo ({e.__class__.__name__})") from e
+        if r.status_code == 401:
+            raise IsdsAuthError("Přihlášení do ISDS selhalo (HTTP 401): zkontrolujte jméno, heslo a zda heslo nevypršelo.")
+        if r.status_code != 200:
+            raise IsdsHttpError(r.status_code, operation)
+        try:
+            root = ET.fromstring(r.content)
+        except Exception as e:
+            raise IsdsHttpError(r.status_code, f"{operation}: neplatná nebo nebezpečná XML odpověď") from e
+        body = root.find(f"{{{SOAP_NS}}}Body")
+        if body is None:
+            raise IsdsHttpError(r.status_code, f"{operation}: odpověď bez SOAP Body")
+        fault = body.find(f"{{{SOAP_NS}}}Fault")
+        if fault is not None:
+            raise IsdsStatusError("SOAP", (fault.findtext("faultstring") or "").strip(), operation)
+        return body
+
+    def _call_checked(self, service: str, operation: str, body_xml: str = "", ok_codes: tuple[str, ...] = ("0000",)):
+        body = self._call(service, operation, body_xml)
+        code = body.findtext(f".//{_q('dmStatusCode')}") or body.findtext(f".//{_q('dbStatusCode')}")
+        msg = body.findtext(f".//{_q('dmStatusMessage')}") or body.findtext(f".//{_q('dbStatusMessage')}")
+        if code and code not in ok_codes:
+            if code == "0001" or "authentic" in (msg or "").lower():
+                raise IsdsAuthError(f"Autentizace selhala: {msg}")
+            raise IsdsStatusError(code, msg, operation)
+        return body, code
+
+    # ------------------------------------------------------------------ parsing
+    @staticmethod
+    def _summary(rec) -> MessageSummary:
+        dm = rec.find(_q("dmDm"))
+        src = dm if dm is not None else rec
+        status = _int(_text(rec, "dmMessageStatus"))
+        return MessageSummary(
+            dm_id=_text(src, "dmID") or "",
+            subject=_text(src, "dmAnnotation"),
+            sender=_text(src, "dmSender"),
+            sender_box_id=_text(src, "dbIDSender"),
+            recipient=_text(src, "dmRecipient"),
+            recipient_box_id=_text(src, "dbIDRecipient"),
+            status=status,
+            status_text=status_text(status),
+            delivery_time=_text(rec, "dmDeliveryTime"),
+            acceptance_time=_text(rec, "dmAcceptanceTime"),
+            sender_ref=_text(src, "dmSenderRefNumber"),
+            recipient_ref=_text(src, "dmRecipientRefNumber"),
+            sender_file_mark=_text(src, "dmSenderIdent"),
+            recipient_file_mark=_text(src, "dmRecipientIdent"),
+            to_hands=_text(src, "dmToHands"),
+            personal_delivery=_bool(_text(src, "dmPersonalDelivery")),
+        )
+
+    # ------------------------------------------------------------------ read API
+    def owner_info(self) -> BoxInfo:
+        """Info about the box the credentials belong to (GetOwnerInfoFromLogin)."""
+        body, _ = self._call_checked("access", "GetOwnerInfoFromLogin", "<v20:dbDummy/>")
+        info = body.find(f".//{_q('dbOwnerInfo')}")
+        return self._box(info)
+
+    def list_messages(self, direction: str = "received", from_time: str | None = None, to_time: str | None = None,
+                      limit: int = 20, offset: int = 1, status_filter: int = -1) -> list[MessageSummary]:
+        if direction not in ("received", "sent"):
+            raise ValueError("direction musí být 'received' nebo 'sent'")
+        op = "GetListOfReceivedMessages" if direction == "received" else "GetListOfSentMessages"
+        xml = (
+            _el("dmFromTime", _iso(from_time, start=True))
+            + _el("dmToTime", _iso(to_time, start=False))
+            + _el("dmStatusFilter", int(status_filter))
+            + _el("dmOffset", max(1, int(offset)))
+            + _el("dmLimit", max(1, min(int(limit), 1000)))
+        )
+        body, _ = self._call_checked("info", op, xml)
+        return [self._summary(rec) for rec in body.iter(_q("dmRecord"))]
+
+    def download_message(self, dm_id: str, sent: bool = False) -> Message:
+        """MessageDownload / SentMessageDownload. NOTE: for received messages this may mark it as delivered."""
+        dm_id = validate_dm_id(dm_id)
+        op = "SentMessageDownload" if sent else "MessageDownload"
+        body, _ = self._call_checked("operations", op, _el("dmID", dm_id))
+        returned = body.find(f".//{_q('dmReturnedMessage')}")
+        if returned is None:
+            raise IsdsStatusError("PARSE", "odpověď neobsahuje dmReturnedMessage", op)
+        summary = self._summary(returned)
+        summary.dm_id = summary.dm_id or dm_id
+        files = []
+        for f in returned.iter(_q("dmFile")):
+            raw = base64.b64decode(_text(f, "dmEncodedContent") or "")
+            files.append(Attachment(
+                filename=f.get("dmFileDescr") or f"priloha_{len(files) + 1}",
+                mime_type=f.get("dmMimeType"),
+                meta_type=f.get("dmFileMetaType"),
+                size=len(raw),
+                content=raw,
+            ))
+        return Message(summary=summary, attachments=files)
+
+    def message_envelope(self, dm_id: str) -> MessageSummary:
+        """Envelope only (no attachments)."""
+        dm_id = validate_dm_id(dm_id)
+        body, _ = self._call_checked("operations", "MessageEnvelopeDownload", _el("dmID", dm_id))
+        returned = body.find(f".//{_q('dmReturnedMessageEnvelope')}")
+        return self._summary(returned if returned is not None else body)
+
+    def signed_message(self, dm_id: str, sent: bool = False) -> bytes:
+        """Signed ZFO of the message (legally relevant archive form)."""
+        dm_id = validate_dm_id(dm_id)
+        op = "SignedSentMessageDownload" if sent else "SignedMessageDownload"
+        body, _ = self._call_checked("operations", op, _el("dmID", dm_id))
+        return base64.b64decode(body.findtext(f".//{_q('dmSignature')}") or "")
+
+    def delivery_info(self, dm_id: str) -> list[DeliveryEvent]:
+        dm_id = validate_dm_id(dm_id)
+        body, _ = self._call_checked("info", "GetDeliveryInfo", _el("dmID", dm_id))
+        return [DeliveryEvent(time=_text(ev, "dmEventTime"), description=_text(ev, "dmEventDescr"))
+                for ev in body.iter(_q("dmEvent"))]
+
+    def signed_delivery_info(self, dm_id: str) -> bytes:
+        """Signed delivery receipt (doručenka) as ZFO."""
+        dm_id = validate_dm_id(dm_id)
+        body, _ = self._call_checked("info", "GetSignedDeliveryInfo", _el("dmID", dm_id))
+        return base64.b64decode(body.findtext(f".//{_q('dmSignature')}") or "")
+
+    def mark_as_downloaded(self, dm_id: str) -> None:
+        dm_id = validate_dm_id(dm_id)
+        self._call_checked("info", "MarkMessageAsDownloaded", _el("dmID", dm_id))
+
+    @staticmethod
+    def _box(info) -> BoxInfo:
+        if info is None:
+            return BoxInfo(box_id=None)
+        name = _text(info, "firmName")
+        last = _text(info, "pnLastName")
+        if not name and last:
+            name = " ".join(x for x in (_text(info, "pnFirstName"), last) if x)
+        addr = ", ".join(x for x in (
+            " ".join(y for y in (_text(info, "adStreet"), _text(info, "adNumberInStreet")) if y),
+            _text(info, "adCity"), _text(info, "adZipCode")) if x) or None
+        return BoxInfo(
+            box_id=_text(info, "dbID"), name=name, box_type=_text(info, "dbType"), ico=_text(info, "ic"),
+            address=addr, state=_text(info, "dbState"), effective_ovm=_bool(_text(info, "dbEffectiveOVM")),
+            open_addressing=_bool(_text(info, "dbOpenAddressing")),
+        )
+
+    def find_databox(self, *, name: str | None = None, ico: str | None = None, box_id: str | None = None,
+                     box_type: str = "OVM") -> list[BoxInfo]:
+        """FindDataBox. ISDS requires dbType; name is matched against firmName."""
+        box_type = (box_type or "OVM").upper()
+        if box_type not in ("OVM", "PO", "PFO", "FO"):
+            raise ValueError("box_type musí být OVM, PO, PFO nebo FO")
+        if not (name or ico or box_id):
+            raise ValueError("Zadejte alespoň name, ico nebo box_id.")
+        if box_id:
+            box_id = validate_box_id(box_id)
+        if ico and not re.fullmatch(r"\d{8}", ico.strip()):
+            raise ValueError("IČO musí mít 8 číslic.")
+        xml = "<v20:dbOwnerInfo>" + _el("dbID", box_id) + _el("dbType", box_type) + _el("ic", ico and ico.strip()) \
+            + _el("firmName", name) + "</v20:dbOwnerInfo>"
+        try:
+            body, _ = self._call_checked("search", "FindDataBox", xml)
+        except IsdsStatusError as e:
+            if e.code == "0002":  # no match
+                return []
+            raise
+        return [self._box(i) for i in body.iter(_q("dbOwnerInfo"))]
+
+    # ------------------------------------------------------------------ write API
+    def build_create_message_xml(self, msg: OutgoingMessage) -> str:
+        validate_box_id(msg.recipient_box_id)
+        if not msg.subject or len(msg.subject) > 255:
+            raise ValueError("Věc (subject) je povinná a nesmí přesáhnout 255 znaků.")
+        if not msg.attachments:
+            raise ValueError("Datová zpráva musí obsahovat alespoň jeden dokument.")
+        # Element order follows the dmEnvelope XSD sequence.
+        env = (
+            _el("dbIDRecipient", msg.recipient_box_id.lower())
+            + _el("dmToHands", msg.to_hands)
+            + _el("dmAnnotation", msg.subject)
+            + _el("dmRecipientRefNumber", msg.recipient_ref)
+            + _el("dmSenderRefNumber", msg.sender_ref)
+            + _el("dmRecipientIdent", msg.recipient_file_mark)
+            + _el("dmSenderIdent", msg.sender_file_mark)
+            + _el("dmLegalTitleLaw", msg.legal_title_law)
+            + _el("dmLegalTitleYear", msg.legal_title_year)
+            + _el("dmLegalTitleSect", msg.legal_title_sect)
+            + _el("dmLegalTitlePar", msg.legal_title_par)
+            + _el("dmLegalTitlePoint", msg.legal_title_point)
+            + _el("dmPersonalDelivery", bool(msg.personal_delivery))
+            + (_el("dmAllowSubstDelivery", msg.allow_subst_delivery) if msg.allow_subst_delivery is not None else "")
+        )
+        files = []
+        for i, a in enumerate(msg.attachments):
+            meta = a.meta_type or ("main" if i == 0 else "enclosure")
+            content = base64.b64encode(a.content or b"").decode("ascii")
+            files.append(
+                f"<v20:dmFile dmMimeType={quoteattr(a.mime_type or 'application/octet-stream')} "
+                f"dmFileMetaType={quoteattr(meta)} dmFileDescr={quoteattr(a.filename)}>"
+                f"<v20:dmEncodedContent>{content}</v20:dmEncodedContent></v20:dmFile>"
+            )
+        return f"<v20:dmEnvelope>{env}</v20:dmEnvelope><v20:dmFiles>{''.join(files)}</v20:dmFiles>"
+
+    def send_message(self, msg: OutgoingMessage) -> str:
+        """CreateMessage. Returns the new dmID. This is an irreversible legal act."""
+        body, _ = self._call_checked("operations", "CreateMessage", self.build_create_message_xml(msg))
+        dm_id = body.findtext(f".//{_q('dmID')}")
+        if not dm_id:
+            raise IsdsStatusError("PARSE", "ISDS nevrátil dmID", "CreateMessage")
+        return dm_id
+
+
+def _iso(value: str | None, start: bool) -> str | None:
+    if not value:
+        return None
+    v = value.strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+        return v + ("T00:00:00.000" if start else "T23:59:59.999")
+    return v
