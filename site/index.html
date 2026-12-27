@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>isds-mcp – datové schránky pro AI agenty</title>
+<meta name="description" content="Otevřený MCP server a knihovna pro české datové schránky (ISDS). Čtení zpráv, doručenky, vyhledání schránky a bezpečné odeslání ve dvou krocích pro Claude, Codex, Cursor a Gemini.">
+<link rel="canonical" href="https://isds-mcp.vojtechriha.com/">
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="isds-mcp – datové schránky pro AI agenty">
+<meta property="og:description" content="Otevřený MCP server pro české datové schránky s bezpečným odesíláním ve dvou krocích.">
+<meta property="og:url" content="https://isds-mcp.vojtechriha.com/">
+<meta property="og:image" content="https://isds-mcp.vojtechriha.com/img/icon-512.png">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<a class="skip" href="#obsah">Přeskočit na obsah</a>
+
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="/"><img src="/img/icon-512.png" alt="" width="28" height="28"> isds-mcp</a>
+    <nav aria-label="Hlavní">
+      <a href="#funkce">Funkce</a>
+      <a href="#bezpecnost">Bezpečnost</a>
+      <a href="#instalace">Instalace</a>
+      <a href="https://github.com/LexaurinTheDog/isds-mcp">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="obsah">
+<section class="hero">
+  <div class="wrap">
+    <p class="eyebrow">Otevřený software · MIT · verze 0.1.1</p>
+    <h1>Datové schránky<br><em>pro AI agenty.</em></h1>
+    <p class="lead">MCP server a Python knihovna pro český Informační systém datových schránek. Agent čte zprávy, kontroluje doručení, hledá adresáty a odesílá podání. Odeslání vždy až po výslovném souhlasu člověka.</p>
+    <div class="cmd" role="group" aria-label="Instalace jedním příkazem">
+      <span class="prompt" aria-hidden="true">$</span><code>uvx isds-mcp</code>
+    </div>
+    <p class="links">
+      <a class="btn" href="#instalace">Jak připojit</a>
+      <a class="btn ghost" href="https://pypi.org/project/isds-mcp/">PyPI</a>
+      <a class="btn ghost" href="https://github.com/LexaurinTheDog/isds-mcp">Zdrojový kód</a>
+    </p>
+    <ul class="clients" aria-label="Podporovaní klienti">
+      <li>Claude Code</li><li>Claude Desktop</li><li>Codex CLI</li><li>Cursor</li><li>Gemini CLI</li><li>VS Code</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap facts">
+    <div><strong>10</strong><span>nástrojů s anotacemi čtení / zápis</span></div>
+    <div><strong>2 kroky</strong><span>koncept a potvrzení před odesláním</span></div>
+    <div><strong>0</strong><span>telemetrie a serverů třetích stran</span></div>
+    <div><strong>27. 12. 2026</strong><span>ověřeno proti ostrému ISDS</span></div>
+  </div>
+</section>
+
+<section class="block" id="funkce">
+  <div class="wrap">
+    <h2>Co umí</h2>
+    <div class="table">
+      <table>
+        <thead><tr><th scope="col">Nástroj</th><th scope="col">Typ</th><th scope="col">Popis</th></tr></thead>
+        <tbody>
+          <tr><td><code>isds_list_messages</code></td><td>čtení</td><td>přijaté a odeslané zprávy, stránkování, filtr podle data</td></tr>
+          <tr><td><code>isds_get_delivery_info</code></td><td>čtení</td><td>události doručení, podepsaná doručenka ZFO</td></tr>
+          <tr><td><code>isds_find_databox</code></td><td>čtení</td><td>vyhledání schránky podle názvu, IČO nebo ID</td></tr>
+          <tr><td><code>isds_get_box_info</code></td><td>čtení</td><td>údaje o vlastní schránce</td></tr>
+          <tr><td><code>isds_download_message</code></td><td>zápis na disk</td><td>zpráva, přílohy a ZFO do složky, modelu jen cesty</td></tr>
+          <tr><td><code>isds_mark_as_read</code></td><td>zápis</td><td>označení zprávy jako stáhnuté</td></tr>
+          <tr><td><code>isds_prepare_message</code></td><td>koncept</td><td>ověří adresáta a soubory, nic neodesílá</td></tr>
+          <tr><td><code>isds_send_message</code></td><td class="warn">nevratné</td><td>odešle schválený koncept</td></tr>
+          <tr><td><code>isds_send_batch</code></td><td class="warn">nevratné</td><td>hromadné odeslání s limitem a prodlevou</td></tr>
+          <tr><td><code>isds_list_profiles</code></td><td>čtení</td><td>nastavené schránky a stav odesílání</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="block alt" id="bezpecnost">
+  <div class="wrap two">
+    <div>
+      <h2>Bezpečnost<br><em>na prvním místě.</em></h2>
+      <p class="muted">Datová zpráva je právní úkon. Server je proto postavený tak, aby agent nemohl nic odeslat omylem.</p>
+    </div>
+    <ol class="steps">
+      <li><strong>Výchozí režim jen pro čtení.</strong> Odesílání zapíná uživatel proměnnou <code>ISDS_ALLOW_SEND=true</code>.</li>
+      <li><strong>Odeslání ve dvou krocích.</strong> Koncept vrátí <code>draft_id</code> a potvrzovací kód. Bez obou nic neodejde.</li>
+      <li><strong>Žádné duplicity.</strong> Deník odeslání zabrání tomu, aby stejná zpráva odešla dvakrát.</li>
+      <li><strong>Kontrola příloh.</strong> Když se soubor po přípravě konceptu změní, odeslání se zastaví.</li>
+      <li><strong>Hesla zůstávají u vás.</strong> V systémové klíčence nebo proměnné prostředí, nikdy v odpovědi modelu.</li>
+      <li><strong>Bezpečné XML.</strong> <code>defusedxml</code>, escapování vstupů, kontrola ID schránek a zpráv.</li>
+    </ol>
+  </div>
+</section>
+
+<section class="block" id="pravo">
+  <div class="wrap narrow">
+    <h2>Právní upozornění</h2>
+    <p>Dokument dodaný do datové schránky je doručen okamžikem, kdy se do schránky přihlásí osoba s přístupem k němu. Jinak je doručen posledním dnem lhůty 10 dnů od dodání (zákon č. 300/2008 Sb., § 17 odst. 3 a 4, znění účinné od 1. 1. 2026). Server se při každém volání do schránky přihlašuje, takže i pouhý výpis zpráv může doručit dodané dokumenty a spustit lhůty.</p>
+    <p class="muted">Neoficiální projekt. Není spojen s Ministerstvem vnitra ani s Digitální a informační agenturou.</p>
+  </div>
+</section>
+
+<section class="block alt" id="instalace">
+  <div class="wrap">
+    <h2>Instalace</h2>
+    <p class="muted">Potřebujete Python 3.11+ a <a href="https://docs.astral.sh/uv/">uv</a>. Heslo uložte do systémové klíčenky, ne do konfigurace.</p>
+    <div class="grid">
+      <article class="card">
+        <h3>Heslo do klíčenky</h3>
+        <pre><code>uvx --from 'isds-mcp[keyring]' \
+  isds-mcp set-password &lt;uzivatel&gt;</code></pre>
+      </article>
+      <article class="card">
+        <h3>Claude Code</h3>
+        <pre><code>claude mcp add isds \
+  -e ISDS_USERNAME=&lt;uzivatel&gt; \
+  -e ISDS_ENV=test -- uvx isds-mcp</code></pre>
+      </article>
+      <article class="card">
+        <h3>Codex CLI <span>~/.codex/config.toml</span></h3>
+        <pre><code>[mcp_servers.isds]
+command = "uvx"
+args = ["isds-mcp"]
+env = { ISDS_USERNAME = "&lt;uzivatel&gt;",
+        ISDS_ENV = "test" }</code></pre>
+      </article>
+      <article class="card">
+        <h3>Cursor, Claude Desktop, Gemini CLI</h3>
+        <pre><code>{ "mcpServers": { "isds": {
+  "command": "uvx",
+  "args": ["isds-mcp"],
+  "env": { "ISDS_USERNAME": "&lt;uzivatel&gt;",
+           "ISDS_ENV": "test" } } } }</code></pre>
+      </article>
+    </div>
+    <p class="note">Plugin pro Claude se skillem pro práci s datovými schránkami: <code>/plugin install isds-mcp --marketplace LexaurinTheDog/isds-mcp</code></p>
+  </div>
+</section>
+
+<section class="block" id="konfigurace">
+  <div class="wrap">
+    <h2>Konfigurace</h2>
+    <div class="table">
+      <table>
+        <thead><tr><th scope="col">Proměnná</th><th scope="col">Výchozí</th><th scope="col">Význam</th></tr></thead>
+        <tbody>
+          <tr><td><code>ISDS_USERNAME</code></td><td>–</td><td>přihlašovací jméno, heslo z klíčenky nebo <code>ISDS_PASSWORD</code></td></tr>
+          <tr><td><code>ISDS_ENV</code></td><td><code>test</code></td><td><code>test</code> (czebox.cz) nebo <code>prod</code></td></tr>
+          <tr><td><code>ISDS_PROFILES</code></td><td>–</td><td>více schránek, např. <code>advokat,firma</code></td></tr>
+          <tr><td><code>ISDS_ALLOW_SEND</code></td><td><code>false</code></td><td>povolí odesílání</td></tr>
+          <tr><td><code>ISDS_FILE_ROOTS</code></td><td>aktuální složka</td><td>složky, ze kterých smí server číst přílohy</td></tr>
+          <tr><td><code>ISDS_DOWNLOAD_DIR</code></td><td><code>~/.isds-mcp/downloads</code></td><td>kam se ukládají stažené zprávy</td></tr>
+          <tr><td><code>ISDS_MAX_BATCH</code></td><td><code>25</code></td><td>limit zpráv v jedné dávce</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="final">
+  <div class="wrap">
+    <h2>Zapojte se.</h2>
+    <p>Chyby a návrhy hlaste přes GitHub Issues. Bezpečnostní problémy neveřejně přes Security Advisories.</p>
+    <p class="links">
+      <a class="btn light" href="https://github.com/LexaurinTheDog/isds-mcp/issues">Nahlásit chybu</a>
+      <a class="btn light ghost" href="https://github.com/LexaurinTheDog/isds-mcp/security">Bezpečnost</a>
+    </p>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <p>© 2026 <a href="https://vojtechriha.com/">Vojtěch Říha</a> · licence MIT</p>
+    <p><a href="https://github.com/LexaurinTheDog/isds-mcp/blob/main/PRIVACY.md">Ochrana soukromí</a> · <a href="https://pypi.org/project/isds-mcp/">PyPI</a> · <a href="https://github.com/LexaurinTheDog/isds-mcp">GitHub</a></p>
+  </div>
+</footer>
+</body>
+</html>

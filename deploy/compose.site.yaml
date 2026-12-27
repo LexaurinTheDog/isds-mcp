@@ -1,0 +1,47 @@
+services:
+  isds-mcp-web:
+    image: "isds-mcp-web:${ISDS_SITE_RELEASE:?ISDS_SITE_RELEASE must be set}"
+    pull_policy: never
+    user: www-data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,uid=82,gid=82,mode=0700
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 128m
+    mem_reservation: 32m
+    cpus: 0.5
+    restart: unless-stopped
+    stop_grace_period: 10s
+    ports:
+      - target: 8080
+        published: "8091"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    networks:
+      - isds_site_proxy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          printf 'GET / HTTP/1.1\r\nHost: isds-mcp.vojtechriha.com\r\nX-Forwarded-Proto: https\r\nConnection: close\r\n\r\n'
+          | nc -w 3 127.0.0.1 8080
+          | head -n 1
+          | grep -q '^HTTP/1\.[01] 200 '
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+
+networks:
+  isds_site_proxy:
+    external: true
+    name: "${ISDS_SITE_NETWORK_NAME:-isds-mcp-proxy}"

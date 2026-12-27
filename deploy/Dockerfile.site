@@ -1,0 +1,22 @@
+FROM httpd:2.4.68-alpine@sha256:1b766f17b84026429b7cb243317b142921b24432336e798bc881c43f45ed9567
+
+RUN rm -rf /usr/local/apache2/htdocs \
+    && mkdir -p /usr/local/apache2/htdocs \
+    && chown root:root /usr/local/apache2/htdocs \
+    && chmod 0755 /usr/local/apache2/htdocs
+
+COPY --chown=root:root --chmod=0444 deploy/httpd.conf /usr/local/apache2/conf/httpd.conf
+COPY --chown=root:root site/ /usr/local/apache2/htdocs/
+
+RUN find /usr/local/apache2/htdocs -type d -exec chmod 0555 {} + \
+    && find /usr/local/apache2/htdocs -type f -exec chmod 0444 {} +
+
+USER www-data
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD printf 'GET / HTTP/1.1\r\nHost: isds-mcp.vojtechriha.com\r\nX-Forwarded-Proto: https\r\nConnection: close\r\n\r\n' \
+        | nc -w 3 127.0.0.1 8080 \
+        | grep -q '^HTTP/1\.[01] 200 '
+
+CMD ["httpd", "-DFOREGROUND"]
