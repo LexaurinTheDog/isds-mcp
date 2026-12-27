@@ -36,7 +36,7 @@ Právní účinky: odeslání datové zprávy je nevratný právní úkon. Staž
 a spuštění lhůt. Pro odeslání nejprve připravte koncept (isds_prepare_message), ukažte ho uživateli a odešlete až po
 jeho výslovném souhlasu."""
 
-mcp = MCPServer(name="isds-mcp", title="Datové schránky (ISDS)", instructions=INSTRUCTIONS, version="0.1.0")
+mcp = MCPServer(name="isds-mcp", title="Datové schránky (ISDS)", instructions=INSTRUCTIONS, version="0.1.1")
 _settings: Settings | None = None
 
 

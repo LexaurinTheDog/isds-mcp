@@ -1,6 +1,6 @@
 {
   "name": "isds-mcp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Czech data boxes (ISDS, datové schránky): list, download, search and safely send data messages.",
   "author": {
     "name": "Vojtěch Říha"

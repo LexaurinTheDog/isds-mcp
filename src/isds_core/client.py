@@ -107,7 +107,7 @@ class IsdsClient:
             auth=(username, password),
             timeout=timeout,
             transport=transport,
-            headers={"User-Agent": "isds-mcp/0.1 (+https://github.com/LexaurinTheDog/isds-mcp)"},
+            headers={"User-Agent": "isds-mcp/0.1.1 (+https://github.com/LexaurinTheDog/isds-mcp)"},
         )
 
     def close(self) -> None:
