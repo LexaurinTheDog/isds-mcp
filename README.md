@@ -35,7 +35,7 @@ Každý nástroj má `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint
 
 ### Právní upozornění
 
-Odeslání datové zprávy je právní úkon. Přihlášení do schránky a stažení přijaté zprávy může vést k doručení zprávy (zákon č. 300/2008 Sb., § 17) a ke spuštění lhůt. Používejte proto nejdřív testovací prostředí a nástroje, které stav nemění.
+Odeslání datové zprávy je právní úkon. Server se při každém volání přihlašuje do schránky a přihlášení oprávněné osoby doručuje dodané dokumenty orgánů veřejné moci (zákon č. 300/2008 Sb., § 17 odst. 3, znění od 1. 1. 2026, ověřeno v e-Sbírce 27. 12. 2026). I výpis zpráv tak může spustit lhůty. Pro vývoj používejte testovací prostředí czebox.cz.
 
 ## Instalace
 
@@ -52,11 +52,11 @@ uvx --from 'isds-mcp[keyring]' isds-mcp set-password <uzivatel>
 claude mcp add isds -e ISDS_USERNAME=<uzivatel> -e ISDS_ENV=test -- \
   uvx isds-mcp
 ```
-Nebo jako plugin:
+Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```
 /plugin install isds-mcp --marketplace LexaurinTheDog/isds-mcp
 ```
-Plugin čte proměnné `ISDS_USERNAME`, `ISDS_ENV` a `ISDS_ALLOW_SEND` z prostředí, heslo z klíčenky.
+Plugin obsahuje jen skill `datove-schranky`. Server se připojuje zvlášť podle návodů výše.
 
 ### Codex CLI (`~/.codex/config.toml`)
 ```toml

@@ -1,0 +1,56 @@
+---
+name: datove-schranky
+description: Use when the user works with Czech data boxes (datové schránky, ISDS) - reading received or sent data messages, checking delivery (doručenka), finding a recipient's data box ID, or sending one or many data messages. Covers the legal effects of delivery and a safe two-step sending workflow with the isds-mcp tools.
+---
+
+# Datové schránky (ISDS)
+
+Tento skill popisuje, jak bezpečně pracovat s českými datovými schránkami přes nástroje serveru isds-mcp (názvy začínají `isds_`).
+
+## Když nástroje chybí
+
+Pokud v relaci nejsou nástroje `isds_*`, nic nepředstírej. Řekni uživateli, že je potřeba připojit MCP server isds-mcp, a odkaž ho na návod: https://github.com/LexaurinTheDog/isds-mcp#readme. Přihlašovací údaje ke schránce si nikdy nevyžaduj do konverzace.
+
+## Právní účinky, které musíš hlídat
+
+- **Odeslání datové zprávy je právní úkon a nedá se vzít zpět.** Odesílej jen to, co uživatel výslovně schválil.
+- **Doručení dokumentů orgánů veřejné moci.** Dokument dodaný do schránky je doručen okamžikem, kdy se do schránky přihlásí osoba s přístupem k němu. Když se nikdo nepřihlásí do 10 dnů od dodání, je doručen posledním dnem této lhůty, pokud jiný předpis náhradní doručení nevylučuje. Doručení má účinky doručení do vlastních rukou (zákon č. 300/2008 Sb., § 17 odst. 3, 4 a 6, znění účinné od 1. 1. 2026).
+- **Každé volání nástroje je přihlášení.** Server se při každém volání přihlašuje do ISDS jménem uživatele. I pouhý výpis zpráv proto může způsobit doručení všech dodaných dokumentů a spustit lhůty. Než se poprvé v relaci připojíš ke schránce, upozorni na to uživatele a nech si to potvrdit.
+- U zpráv od jiných odesílatelů než orgánů veřejné moci se účinky řídí jinými pravidly. V pochybnostech na to uživatele upozorni a nic nepředpokládej.
+- **Stavy zprávy:** 1 podána, 2 časové razítko, 3 nedoručena (virus), 4 dodána, 5 doručena fikcí, 6 doručena přihlášením, 7 přečtena, 8 nedoručitelná, 9 smazána, 10 v datovém trezoru.
+- U podání soudu nebo úřadu uváděj spisovou značku adresáta (`recipient_file_mark`) a naše číslo jednací (`sender_ref`), pokud je uživatel zná.
+
+## Čtení
+
+1. `isds_list_profiles` ukáže, které schránky jsou nastavené a jestli je povoleno odesílání.
+2. `isds_list_messages` vypíše obálky. Používej `limit` a stránkování přes `offset`, bez data ISDS vrací zhruba 90 dní.
+3. `isds_get_delivery_info` ukáže události doručení. Je to nejbezpečnější způsob, jak zjistit, kdy a jak byla zpráva doručena.
+4. `isds_download_message` uloží zprávu a přílohy na disk a vrátí cesty k souborům. Obsah příloh nevrací. Soubory potom čti jen tolik, kolik úkol vyžaduje.
+
+## Vyhledání adresáta
+
+Použij `isds_find_databox` podle IČO (nejspolehlivější), ID schránky nebo názvu. Soudy a úřady mají typ `OVM`, firmy `PO`, podnikatelé `PFO`, občané `FO`. Při více výsledcích se uživatele zeptej, nevybírej sám. ID schránky má 7 znaků.
+
+## Odeslání: vždy ve dvou krocích
+
+1. `isds_prepare_message` ověří adresáta a soubory a uloží koncept. Nic neodesílá.
+2. Ukaž uživateli souhrn: odesílající schránku, adresáta (název a ID), věc, přílohy a jejich velikost, spisové značky. Požádej o výslovný souhlas.
+3. Až po souhlasu zavolej `isds_send_message` s `draft_id` a `confirmation_code` z prvního kroku.
+4. Ověř výsledek přes `isds_get_delivery_info` a uživateli sděl ID zprávy (dmID).
+
+Pokud server hlásí, že je odesílání vypnuté, vysvětli uživateli, že ho musí sám povolit v konfiguraci serveru. Nepokoušej se to obejít.
+
+Pokud `isds_prepare_message` vrátí `already_sent_dm_id`, stejná zpráva už odešla. Znovu ji neposílej bez nového souhlasu.
+
+## Hromadné odeslání
+
+1. Pro každého adresáta připrav samostatný koncept.
+2. Ukaž uživateli tabulku všech konceptů (adresát, ID schránky, věc, přílohy) a nech si schválit celou dávku.
+3. Odešli `isds_send_batch`. Dávka má limit, větší objem rozděl a mezi dávkami ukaž průběžný výsledek.
+4. Na konci shrň odeslané zprávy s jejich dmID a vypiš chyby zvlášť. Neúspěšné zprávy neopakuj automaticky.
+
+## Co nedělat
+
+- Nevymýšlej ID schránek, spisové značky ani data doručení. Když je nevíš, zeptej se nebo je vyhledej.
+- Neposílej do schránek testovací ani zkušební zprávy bez výslovného pokynu.
+- Nevypisuj do konverzace osobní údaje z příloh, které úkol nevyžaduje.

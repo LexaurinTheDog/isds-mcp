@@ -32,8 +32,8 @@ from isds_core.client import DEFAULT_MAX_MESSAGE_BYTES, validate_box_id, validat
 from .config import KEYRING_SERVICE, Settings
 
 INSTRUCTIONS = """Nástroje pro práci s českou datovou schránkou (ISDS) uživatele.
-Právní účinky: odeslání datové zprávy je nevratný právní úkon. Stažení přijaté zprávy může vést k jejímu doručení
-a spuštění lhůt. Pro odeslání nejprve připravte koncept (isds_prepare_message), ukažte ho uživateli a odešlete až po
+Právní účinky: odeslání datové zprávy je nevratný právní úkon. Každé volání nástroje se přihlašuje do schránky;
+přihlášení doručuje dodané dokumenty orgánů veřejné moci (zák. č. 300/2008 Sb., § 17 odst. 3) a může spustit lhůty. Pro odeslání nejprve připravte koncept (isds_prepare_message), ukažte ho uživateli a odešlete až po
 jeho výslovném souhlasu."""
 
 mcp = MCPServer(name="isds-mcp", title="Datové schránky (ISDS)", instructions=INSTRUCTIONS, version="0.1.1")
@@ -112,7 +112,7 @@ def isds_list_messages(
     offset: Annotated[int, Field(ge=1, description="Pořadí první zprávy, od 1 (stránkování).")] = 1,
     profile: Profile = None,
 ) -> dict:
-    """Vypíše obálky přijatých nebo odeslaných zpráv (bez příloh). Nemění stav doručení."""
+    """Vypíše obálky přijatých nebo odeslaných zpráv (bez příloh). Přihlášení do schránky může doručit dodané dokumenty."""
     with _client(profile) as c:
         msgs = c.list_messages(direction, from_date, to_date, limit, offset)
     return _ok(count=len(msgs), next_offset=offset + len(msgs) if len(msgs) == limit else None,
@@ -174,8 +174,7 @@ def isds_download_message(
     save_zfo: Annotated[bool, Field(description="Uložit i podepsanou zprávu ZFO (archivní forma).")] = True,
     profile: Profile = None,
 ) -> dict:
-    """Stáhne zprávu a přílohy do ISDS_DOWNLOAD_DIR a vrátí cesty k souborům (obsah nevrací).
-    U přijaté zprávy může stažení způsobit její doručení a spustit běh lhůt."""
+    """Stáhne zprávu a přílohy do ISDS_DOWNLOAD_DIR a vrátí cesty k souborům (obsah nevrací)."""
     with _client(profile) as c:
         m = c.download_message(dm_id, sent=sent)
         files = [{**a.to_dict(), "path": _save(a.filename, a.content or b"", dm_id)} for a in m.attachments]

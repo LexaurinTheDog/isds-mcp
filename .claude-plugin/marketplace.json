@@ -7,7 +7,7 @@
   "plugins": [
     {
       "name": "isds-mcp",
-      "source": "./",
+      "source": "./plugin",
       "description": "Czech data boxes (ISDS, datové schránky) for Claude."
     }
   ]
