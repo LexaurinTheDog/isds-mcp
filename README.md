@@ -37,7 +37,7 @@ Odeslání datové zprávy je právní úkon. Přihlášení do schránky a sta�
 
 ## Instalace
 
-Je potřeba Python 3.10+ a [uv](https://docs.astral.sh/uv/).
+Je potřeba Python 3.11+ a [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uvx --from git+https://github.com/LexaurinTheDog/isds-mcp isds-mcp --help

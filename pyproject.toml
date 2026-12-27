@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "MCP server and Python library for Czech data boxes (ISDS, datové schránky)"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [{ name = "RIHA legal advokátní kancelář s.r.o." }]
 keywords = ["isds", "datove-schranky", "datova-schranka", "mcp", "model-context-protocol", "czech"]
 classifiers = [
@@ -38,7 +38,7 @@ packages = ["src/isds_core", "src/isds_mcp"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
