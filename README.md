@@ -109,3 +109,7 @@ uv venv && uv pip install -e '.[dev]' && pytest -q && ruff check src tests
 SOAP klient vychází z interních nástrojů RIHA legal (`ds-isds`). Pro inspiraci posloužily open-source projekty [agentovka](https://github.com/matuspavliscak/agentovka), [mcp-server-datovka](https://github.com/VitexSoftware/mcp-server-datovka) a [mcp-datovka](https://github.com/Sensio-cz/mcp-datovka). Jejich kód zde použit není.
 
 Licence MIT. Zásady ochrany soukromí: [PRIVACY.md](PRIVACY.md). Bezpečnost: [SECURITY.md](SECURITY.md).
+
+## Ověření
+
+27. 12. 2026 ověřeno proti produkčnímu ISDS (schránka FO): čtení obálek, doručenky, vyhledání schránky, příprava konceptu, odeslání zprávy (dmID přiděleno, dodáno do schránky příjemce) a ochrana proti opakovanému odeslání.
