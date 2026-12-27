@@ -1,6 +1,6 @@
 # Zásady ochrany soukromí / Privacy policy
 
-Platné od 27. 12. 2026. Správce kódu: RIHA legal advokátní kancelář s.r.o., IČO 210 06 601, Moulíkova 2239/3, 150 00 Praha 5.
+Platné od 27. 12. 2026. Autor a správce kódu: Vojtěch Říha.
 
 ## Česky
 - isds-mcp je místní program. Běží na počítači uživatele a komunikuje pouze s Informačním systémem datových schránek (ws1.mojedatovaschranka.cz, resp. testovací ws1.czebox.cz).

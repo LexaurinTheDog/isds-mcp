@@ -112,7 +112,7 @@ uv venv && uv pip install -e '.[dev]' && pytest -q && ruff check src tests
 
 ## Původ
 
-SOAP klient vychází z interních nástrojů RIHA legal (`ds-isds`). Pro inspiraci posloužily open-source projekty [agentovka](https://github.com/matuspavliscak/agentovka), [mcp-server-datovka](https://github.com/VitexSoftware/mcp-server-datovka) a [mcp-datovka](https://github.com/Sensio-cz/mcp-datovka). Jejich kód zde použit není.
+SOAP klient vychází z autorových interních nástrojů (`ds-isds`). Pro inspiraci posloužily open-source projekty [agentovka](https://github.com/matuspavliscak/agentovka), [mcp-server-datovka](https://github.com/VitexSoftware/mcp-server-datovka) a [mcp-datovka](https://github.com/Sensio-cz/mcp-datovka). Jejich kód zde použit není.
 
 Licence MIT. Zásady ochrany soukromí: [PRIVACY.md](PRIVACY.md). Bezpečnost: [SECURITY.md](SECURITY.md).
 

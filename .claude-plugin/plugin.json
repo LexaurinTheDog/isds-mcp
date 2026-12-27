@@ -2,9 +2,16 @@
   "name": "isds-mcp",
   "version": "0.1.0",
   "description": "Czech data boxes (ISDS, datové schránky): list, download, search and safely send data messages.",
-  "author": { "name": "RIHA legal advokátní kancelář s.r.o." },
+  "author": {
+    "name": "Vojtěch Říha"
+  },
   "homepage": "https://github.com/LexaurinTheDog/isds-mcp",
   "repository": "https://github.com/LexaurinTheDog/isds-mcp",
   "license": "MIT",
-  "keywords": ["isds", "datove-schranky", "czech", "government"]
+  "keywords": [
+    "isds",
+    "datove-schranky",
+    "czech",
+    "government"
+  ]
 }

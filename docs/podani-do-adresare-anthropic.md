@@ -3,11 +3,11 @@
 Připraveno 27. 12. 2026. Plugin prošel `claude plugin validate` bez nálezu (commit `7ec5eff`).
 
 Portál: https://claude.ai/directory/manage → **Submit new** → **Plugin bundle**.
-Podávat z placeného účtu Claude; u Team/Enterprise musí podat Owner. Listing patří organizaci, ze které se podává.
+Podává Vojtěch Říha za sebe, z osobního placeného účtu Claude. Listing bude patřit této osobní organizaci.
 
 ## Předpoklad: GitHub na claude.ai
 
-V organizaci Claude, ze které podáváte, propojte GitHub účet `LexaurinTheDog` (portál ověřuje právo push do repozitáře). Repozitář je veřejný, Claude GitHub App není potřeba.
+V osobním účtu Claude propojte GitHub účet `LexaurinTheDog` (portál ověřuje právo push do repozitáře). Repozitář je veřejný, Claude GitHub App není potřeba.
 
 ## 1. Source
 
@@ -44,7 +44,7 @@ Security: https://github.com/LexaurinTheDog/isds-mcp/security
 
 ## 4. Compliance
 
-- Kontaktní e-mail: adresa, kterou skutečně čtete (doporučeno firemní adresa RIHA legal).
+- Kontaktní e-mail: **riha.vojtech@gmail.com** (zadává se jen do formuláře, v repozitáři zveřejněn není).
 - Zaškrtnout všechna čtyři prohlášení. Tím potvrzujete [Directory Terms](https://support.claude.com/en/articles/13145338-anthropic-software-directory-terms) a [Directory Policy](https://support.claude.com/en/articles/13145358-anthropic-software-directory-policy).
 
 ## 5. Review and submit

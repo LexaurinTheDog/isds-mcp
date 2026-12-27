@@ -5,7 +5,7 @@ description = "MCP server and Python library for Czech data boxes (ISDS, datové
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-authors = [{ name = "RIHA legal advokátní kancelář s.r.o." }]
+authors = [{ name = "Vojtěch Říha" }]
 keywords = ["isds", "datove-schranky", "datova-schranka", "mcp", "model-context-protocol", "czech"]
 classifiers = [
   "Programming Language :: Python :: 3",
