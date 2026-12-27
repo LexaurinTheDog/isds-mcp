@@ -1,5 +1,7 @@
 # isds-mcp
 
+[![PyPI](https://img.shields.io/pypi/v/isds-mcp)](https://pypi.org/project/isds-mcp/)
+
 MCP server a Python knihovna pro **české datové schránky (ISDS)**. Funguje s Claude Code, Claude Desktop, Codex CLI, Cursorem, Gemini CLI, VS Code a dalšími MCP klienty.
 
 > Neoficiální projekt. Není spojen s Ministerstvem vnitra ani s Digitální a informační agenturou.
@@ -40,15 +42,15 @@ Odeslání datové zprávy je právní úkon. Přihlášení do schránky a sta�
 Je potřeba Python 3.11+ a [uv](https://docs.astral.sh/uv/).
 
 ```bash
-uvx --from git+https://github.com/LexaurinTheDog/isds-mcp isds-mcp --help
+uvx isds-mcp --help
 # heslo do systémové klíčenky (macOS Keychain, Windows Credential Manager, Secret Service)
-uvx --from 'isds-mcp[keyring] @ git+https://github.com/LexaurinTheDog/isds-mcp' isds-mcp set-password <uzivatel>
+uvx --from 'isds-mcp[keyring]' isds-mcp set-password <uzivatel>
 ```
 
 ### Claude Code
 ```bash
 claude mcp add isds -e ISDS_USERNAME=<uzivatel> -e ISDS_ENV=test -- \
-  uvx --from git+https://github.com/LexaurinTheDog/isds-mcp isds-mcp
+  uvx isds-mcp
 ```
 Případně jako plugin: repozitář obsahuje `.claude-plugin/plugin.json` a `.mcp.json`.
 
@@ -56,7 +58,7 @@ Případně jako plugin: repozitář obsahuje `.claude-plugin/plugin.json` a `.m
 ```toml
 [mcp_servers.isds]
 command = "uvx"
-args = ["--from", "git+https://github.com/LexaurinTheDog/isds-mcp", "isds-mcp"]
+args = ["isds-mcp"]
 env = { ISDS_USERNAME = "<uzivatel>", ISDS_ENV = "test" }
 ```
 
@@ -64,7 +66,7 @@ env = { ISDS_USERNAME = "<uzivatel>", ISDS_ENV = "test" }
 ```json
 { "mcpServers": { "isds": {
   "command": "uvx",
-  "args": ["--from", "git+https://github.com/LexaurinTheDog/isds-mcp", "isds-mcp"],
+  "args": ["isds-mcp"],
   "env": { "ISDS_USERNAME": "<uzivatel>", "ISDS_ENV": "test" } } } }
 ```
 

@@ -2,7 +2,7 @@
   "mcpServers": {
     "isds": {
       "command": "uvx",
-      "args": ["--from", "git+https://github.com/LexaurinTheDog/isds-mcp", "isds-mcp"],
+      "args": ["isds-mcp"],
       "env": {
         "ISDS_USERNAME": "${ISDS_USERNAME}",
         "ISDS_ENV": "${ISDS_ENV:-test}",
