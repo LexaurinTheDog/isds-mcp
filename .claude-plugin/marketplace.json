@@ -1,0 +1,14 @@
+{
+  "name": "isds-mcp",
+  "description": "Plugin pro české datové schránky (ISDS) od RIHA legal.",
+  "owner": {
+    "name": "RIHA legal advokátní kancelář s.r.o."
+  },
+  "plugins": [
+    {
+      "name": "isds-mcp",
+      "source": "./",
+      "description": "Czech data boxes (ISDS, datové schránky) for Claude."
+    }
+  ]
+}

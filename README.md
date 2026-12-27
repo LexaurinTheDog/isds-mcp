@@ -52,7 +52,11 @@ uvx --from 'isds-mcp[keyring]' isds-mcp set-password <uzivatel>
 claude mcp add isds -e ISDS_USERNAME=<uzivatel> -e ISDS_ENV=test -- \
   uvx isds-mcp
 ```
-Případně jako plugin: repozitář obsahuje `.claude-plugin/plugin.json` a `.mcp.json`.
+Nebo jako plugin:
+```
+/plugin install isds-mcp --marketplace LexaurinTheDog/isds-mcp
+```
+Plugin čte proměnné `ISDS_USERNAME`, `ISDS_ENV` a `ISDS_ALLOW_SEND` z prostředí, heslo z klíčenky.
 
 ### Codex CLI (`~/.codex/config.toml`)
 ```toml
