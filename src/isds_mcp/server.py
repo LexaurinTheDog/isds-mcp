@@ -71,6 +71,11 @@ def settings() -> Settings:
         return _settings
 
 
+# ISDS dmStatusFilter is a bitmask of 1 << dmMessageStatus; status 4 = "dodána do schránky" (not yet delivered)
+_STATUS_DELIVERED_TO_BOX = 4
+_PENDING_FILTER = 1 << _STATUS_DELIVERED_TO_BOX
+
+
 def _is_sent(c: IsdsClient, dm_id: str) -> bool:
     # The local journal spans accounts and environments. Only the authenticated mailbox can attest direction.
     offset = 1
@@ -101,7 +106,7 @@ def _logout_all() -> None:
 
 
 _CAP_TEXT = {"send": "odesílat zprávy", "read_sent": "číst odeslané zprávy",
-             "read_received": "číst a stahovat přijaté zprávy"}
+             "list_pending_received": "zobrazit obálky přijatých zpráv", "read_received": "číst a stahovat přijaté zprávy"}
 
 
 def _require(p, capability: str) -> None:
@@ -331,11 +336,22 @@ def isds_list_messages(
     offset: Annotated[int, Field(ge=1, description="Pořadí první zprávy, od 1 (stránkování).")] = 1,
     profile: Profile = None,
 ) -> dict:
-    """Vypíše obálky přijatých nebo odeslaných zpráv (bez příloh). Přihlášení do schránky může doručit dodané dokumenty."""
-    with _client(profile, "read_received" if direction == "received" else "read_sent") as c:
-        msgs = c.list_messages(direction, from_date, to_date, limit, offset)
-    return _ok(count=len(msgs), next_offset=offset + len(msgs) if len(msgs) == limit else None,
-               messages=_untrusted([m.to_dict() for m in msgs]))
+    """Vypíše obálky přijatých nebo odeslaných zpráv (bez příloh). Přihlášení do schránky může doručit dodané dokumenty.
+
+    U přístupu „odesílání, odeslané a obálky nepřevzatých“ vrací 'received' jen obálky zpráv dodaných, ale dosud
+    nedoručených (stav 4). Výpis obálek zprávu neotevře ani nedoručí.
+    """
+    p = settings().profile(profile)
+    pending_only = direction == "received" and not p.allows("read_received")
+    need = ("list_pending_received" if pending_only else "read_received") if direction == "received" else "read_sent"
+    with _client(profile, need, expected_profile=p) as c:
+        msgs = c.list_messages(direction, from_date, to_date, limit, offset,
+                               status_filter=_PENDING_FILTER if pending_only else -1)
+    count = len(msgs)
+    if pending_only:
+        msgs = [m for m in msgs if m.status == _STATUS_DELIVERED_TO_BOX]
+    return _ok(count=len(msgs), next_offset=offset + count if count == limit else None,
+               pending_only=pending_only or None, messages=_untrusted([m.to_dict() for m in msgs]))
 
 
 @mcp.tool(name="isds_get_delivery_info", title="Doručenka zprávy", annotations=_login("Doručenka zprávy"))
@@ -365,10 +381,27 @@ def isds_find_databox(
     limit: Annotated[int, Field(ge=1, le=50)] = 10,
     profile: Profile = None,
 ) -> dict:
-    """Vyhledá datovou schránku adresáta podle názvu, IČO nebo ID ve veřejném seznamu ISDS."""
+    """Vyhledá datovou schránku adresáta podle názvu, IČO nebo ID ve veřejném seznamu ISDS (přesná shoda).
+    Pro volné hledání podle části názvu nebo adresy použij isds_search_databoxes."""
     with _client(profile) as c:
         boxes = c.find_databox(name=name, ico=ico, box_id=box_id, box_type=box_type)
     return _ok(count=len(boxes), truncated=len(boxes) > limit, boxes=_untrusted([b.to_dict() for b in boxes[:limit]]))
+
+
+@mcp.tool(name="isds_search_databoxes", title="Fulltextové hledání schránek",
+          annotations=_login("Fulltextové hledání schránek"))
+@_guard
+def isds_search_databoxes(
+    text: Annotated[str, Field(description="Hledaný text: část názvu, adresy nebo IČO (3–255 znaků).")],
+    scope: Annotated[str, Field(description="ALL (všechny schránky), OVM, nebo OVM_MAIN (hlavní schránky OVM).")] = "ALL",
+    page: Annotated[int, Field(ge=0, description="Stránka výsledků, od 0.")] = 0,
+    page_size: Annotated[int, Field(ge=1, le=100)] = 10,
+    profile: Profile = None,
+) -> dict:
+    """Fulltextově vyhledá v seznamu datových schránek ISDS (ISDSSearch2). Funguje i u přístupu jen na odesílání."""
+    with _client(profile, "send") as c:
+        r = c.search_databoxes(text, scope, page, page_size)
+    return _ok(total=r["total"], last_page=r["last_page"], results=_untrusted(r["results"]))
 
 
 # ============================================================== state-changing (non-destructive)

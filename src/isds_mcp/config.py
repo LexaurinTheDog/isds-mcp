@@ -32,7 +32,7 @@ METHODS = ("password", "mobile_key")
 # send_sent = odesílání + seznam, doručenky a stažení odeslaných zpráv; přijaté zprávy nikdy
 # send_only = jen odesílání (příprava konceptu, vyhledání adresáta, odeslání)
 ACCESS_LEVELS = ("full", "send_sent", "send_only")  # widest to narrowest, used by _narrowed
-ACCESS_LABELS = {"full": "odesílání i příjem", "send_sent": "odesílání a odeslané zprávy",
+ACCESS_LABELS = {"full": "odesílání i příjem", "send_sent": "odesílání, odeslané a obálky nepřevzatých",
                  "send_only": "jen odesílání"}
 NAME_RE = re.compile(r"[a-z0-9_]{1,32}")
 _SENSITIVE_PARTS = {".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config", ".netrc", ".pgpass",
@@ -262,8 +262,8 @@ class Profile:
                 "access": self.access, "access_label": ACCESS_LABELS[self.access]}
 
     def allows(self, capability: str) -> bool:
-        """capability: send | read_sent | read_received"""
-        return {"full": True, "send_sent": capability in ("send", "read_sent"),
+        """capability: send | read_sent | list_pending_received | read_received"""
+        return {"full": True, "send_sent": capability in ("send", "read_sent", "list_pending_received"),
                 "send_only": capability == "send"}[self.access]
 
 

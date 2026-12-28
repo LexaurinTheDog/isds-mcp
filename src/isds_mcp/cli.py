@@ -85,7 +85,8 @@ def setup() -> int:
     method = {"1": "mobile_key", "2": "password"}[_ask("Volba", "1", ("1", "2"))]
     print("\nRozsah přístupu agenta k této schránce:\n"
           "  1 = odesílání i příjem (čtení a stahování přijatých zpráv)\n"
-          "  2 = odesílání a odeslané zprávy (seznam, doručenky, stažení odeslaných; přijaté nikdy)\n"
+          "  2 = odesílání, odeslané zprávy (seznam, stažení, přílohy, doručenky) a obálky nepřevzatých přijatých\n"
+          "      zpráv; přijaté zprávy nikdy neotevře\n"
           "  3 = jen odesílání")
     old = s.profiles.get(name)
     choices = {"1": "full", "2": "send_sent", "3": "send_only"}
@@ -180,7 +181,7 @@ def profiles() -> int:
         print("Žádný profil. Založte ho příkazem: isds-mcp setup")
     for p in s.profiles.values():
         mark = "*" if p.name == s.default_profile else " "
-        print(f"{mark} {p.name:16} {p.environment.value:5} {p.method:11} {ACCESS_LABELS[p.access]:28} ({p.source})")
+        print(f"{mark} {p.name:16} {p.environment.value:5} {p.method:11} {ACCESS_LABELS[p.access]:40} ({p.source})")
     return 0
 
 

@@ -29,7 +29,7 @@ Pokud v relaci nejsou nástroje `isds_*`, nic nepředstírej. Řekni uživateli,
 
 ## Úroveň přístupu profilu
 
-`isds_list_profiles` ukazuje `access`: `full`, `send_sent` (odesílání a odeslané zprávy) nebo `send_only` (jen odesílání). Nepokoušej se u omezeného profilu číst přijaté zprávy. Server to odmítne a omezení může změnit jen uživatel v terminálu. Když server odmítne účet s právem čtení, vysvětli uživateli, že potřebuje pověřenou osobu bez tohoto práva (§ 17 odst. 3 zák. č. 300/2008 Sb.).
+`isds_list_profiles` ukazuje `access`: `full`, `send_sent` (odesílání, odeslané zprávy s přílohami a doručenkami, obálky nepřevzatých přijatých zpráv) nebo `send_only` (jen odesílání). U `send_sent` vrací `isds_list_messages` (received) jen obálky zpráv ve stavu 4 („dodána“, dosud nepřevzatá); jejich obsah stáhnout nelze. Pro hledání adresáta podle části názvu nebo adresy použij `isds_search_databoxes`. Nepokoušej se u omezeného profilu stahovat přijaté zprávy. Server to odmítne a omezení může změnit jen uživatel v terminálu. Když server odmítne účet s právem čtení, vysvětli uživateli, že potřebuje pověřenou osobu bez tohoto práva (§ 17 odst. 3 zák. č. 300/2008 Sb.).
 
 Před hromadným odesíláním zjisti `isds_get_sending_options`: kredit schránky a zda a jak může posílat poštovní datové zprávy (PDZ) adresátům, kteří nejsou orgány veřejné moci.
 
