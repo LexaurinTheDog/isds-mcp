@@ -429,3 +429,18 @@ def test_env_access_only_narrows_saved_profile(tmp_path, monkeypatch):
     monkeypatch.setenv("ISDS_A_ACCESS", "typo")
     with pytest.raises(RuntimeError):
         settings.refresh_profiles()
+
+
+def test_sending_options_for_send_only(srv, monkeypatch):
+    from isds_core.models import BoxInfo, UserInfo
+    s, _ = srv
+    monkeypatch.setenv("ISDS_ACCESS", "send_only")
+    s = importlib.reload(s)
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("ENTRUSTED_USER", 28))
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+    monkeypatch.setattr(s.IsdsClient, "credit_info", lambda self, b: 12345)
+    monkeypatch.setattr(s.IsdsClient, "pdz_info", lambda self, b: [{"PDZType": "E", "PDZPayer": b}])
+    monkeypatch.setattr(s.IsdsClient, "password_expiry", lambda self: None)
+    r = s.isds_get_sending_options()
+    assert r["status"] == "ok" and r["credit_czk"] == 123.45 and r["pdz"][0]["PDZType"] == "E"
+    assert r["access"] == "send_only"

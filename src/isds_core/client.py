@@ -105,8 +105,8 @@ class Environment(enum.StrEnum):
 
 
 SERVICE_PATHS = {
-    "operations": "/DS/dz",  # CreateMessage, MessageDownload, MessageEnvelopeDownload
-    "info": "/DS/dx",  # GetListOf*Messages, GetDeliveryInfo, MarkMessageAsDownloaded
+    "operations": "/DS/dz",  # CreateMessage, MessageDownload, Signed*Download
+    "info": "/DS/dx",  # GetListOf*Messages, MessageEnvelopeDownload, GetDeliveryInfo, MarkMessageAsDownloaded
     "search": "/DS/df",  # FindDataBox
     "access": "/DS/DsManage",  # GetOwnerInfoFromLogin
 }
@@ -359,7 +359,7 @@ class IsdsClient:
     def message_envelope(self, dm_id: str) -> MessageSummary:
         """Envelope only (no attachments)."""
         dm_id = validate_dm_id(dm_id)
-        body, _ = self._call_checked("operations", "MessageEnvelopeDownload", _el("dmID", dm_id))
+        body, _ = self._call_checked("info", "MessageEnvelopeDownload", _el("dmID", dm_id))
         returned = body.find(f".//{_q('dmReturnedMessageEnvelope')}")
         return self._summary(returned if returned is not None else body)
 
@@ -369,6 +369,28 @@ class IsdsClient:
         op = "SignedSentMessageDownload" if sent else "SignedMessageDownload"
         body, _ = self._call_checked("operations", op, _el("dmID", dm_id))
         return _b64(body.findtext(f".//{_q('dmSignature')}"))
+
+    def credit_info(self, box_id: str) -> int | None:
+        """Current credit of the box in haléře (DataBoxCreditInfo). Needs no read rights."""
+        import datetime as _dt
+        today = _dt.date.today()
+        start = (today - _dt.timedelta(days=1)).isoformat()
+        today = today.isoformat()
+        body, _ = self._call_checked("search", "DataBoxCreditInfo", _el("dbID", box_id) + _el("ciFromDate", start)
+                                     + _el("ciTodate", today))
+        raw = body.findtext(f".//{_q('currentCredit')}")
+        return int(raw) if raw and raw.strip().lstrip("-").isdigit() else None
+
+    def pdz_info(self, box_id: str) -> list[dict]:
+        """Ways this box may pay for commercial messages (PDZInfo). Needs no read rights."""
+        body, _ = self._call_checked("search", "PDZInfo", _el("PDZSender", box_id))
+        fields = ("PDZType", "PDZRecip", "PDZPayer", "PDZExpire", "PDZCnt", "ODZIdent")
+        return [{k: _text(r, k) for k in fields if _text(r, k) is not None} for r in body.iter(_q("dbPDZRecord"))]
+
+    def password_expiry(self) -> str | None:
+        """Expiry of the account password (GetPasswordInfo); None if it does not expire."""
+        body, _ = self._call_checked("access", "GetPasswordInfo", "<v20:dbDummy/>")
+        return body.findtext(f".//{_q('pswExpDate')}") or None
 
     def delivery_info(self, dm_id: str) -> list[DeliveryEvent]:
         dm_id = validate_dm_id(dm_id)
