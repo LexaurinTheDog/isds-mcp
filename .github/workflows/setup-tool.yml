@@ -39,7 +39,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          uv run --no-project -p 3.12 --with-editable .. python interop_check.py target/${{ matrix.target }}/release/examples/interop.exe
+          PYTHONUTF8=1 uv run --no-project -p 3.12 --with-editable .. python interop_check.py target/${{ matrix.target }}/release/examples/interop.exe
       - name: Interop Rust <-> Python (Linux Secret Service)
         if: runner.os == 'Linux'
         run: |
