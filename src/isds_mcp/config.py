@@ -31,7 +31,7 @@ METHODS = ("password", "mobile_key")
 # full      = odesílání i příjem (čtení a stahování přijatých zpráv)
 # send_sent = odesílání + seznam, doručenky a stažení odeslaných zpráv; přijaté zprávy nikdy
 # send_only = jen odesílání (příprava konceptu, vyhledání adresáta, odeslání)
-ACCESS_LEVELS = ("full", "send_sent", "send_only")
+ACCESS_LEVELS = ("full", "send_sent", "send_only")  # widest to narrowest, used by _narrowed
 ACCESS_LABELS = {"full": "odesílání i příjem", "send_sent": "odesílání a odeslané zprávy",
                  "send_only": "jen odesílání"}
 NAME_RE = re.compile(r"[a-z0-9_]{1,32}")
@@ -300,8 +300,19 @@ def _saved_profiles(data: dict, state: Path) -> dict[str, Profile]:
                                          or not re.fullmatch(r"[a-f0-9]{32}", p["revision"])))):
             raise RuntimeError(f"Neplatný profil '{name}' v {profiles_path(state)}")
         profiles[name] = Profile(name, Environment(p.get("environment", "test")), p["method"], "keychain",
-                                 p.get("access", "full"), p.get("allow_read_rights", False), p.get("revision", ""))
+                                 _narrowed(name, p.get("access", "full")), p.get("allow_read_rights", False),
+                                 p.get("revision", ""))
     return profiles
+
+
+def _narrowed(name: str, access: str) -> str:
+    """ISDS_<PROFILE>_ACCESS may only narrow the access of a saved profile, never widen it."""
+    env = os.environ.get(f"ISDS_{name.upper()}_ACCESS", "").strip().lower()
+    if not env:
+        return access
+    if env not in ACCESS_LEVELS:
+        raise RuntimeError(f"ISDS_{name.upper()}_ACCESS musí být {', '.join(ACCESS_LEVELS)}")
+    return env if ACCESS_LEVELS.index(env) > ACCESS_LEVELS.index(access) else access
 
 
 @dataclass(frozen=True)

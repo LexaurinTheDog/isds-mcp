@@ -127,6 +127,8 @@ Každý profil má jednu ze tří úrovní přístupu (`access` v `profiles.json
 | `send_sent` | odesílat, seznam odeslaných, stažení odeslané zprávy, doručenky odeslaných zpráv | cokoli s přijatými zprávami |
 | `send_only` | odesílat, vyhledat adresáta, informace o schránce | číst seznamy i zprávy |
 
+U uloženého profilu smí `ISDS_<PROFIL>_ACCESS` oprávnění pouze zúžit. Například `ISDS_FIRMA_ACCESS=send_only` omezí profil `firma` pro daný proces. Nastavení `full` nerozšíří oprávnění uložená v profilu. Samostatná proměnná `ISDS_ACCESS` nastavuje výchozí profil přihlašovaný přes `ISDS_USERNAME` a `ISDS_PASSWORD`.
+
 Server omezení vynucuje u každého nástroje. Navíc u profilů `send_sent` a `send_only` před každým úkonem ověří oprávnění účtu (`GetUserInfoFromLogin`, které nedoručuje). Pokud účet smí číst přijaté zprávy, server ho odmítne, protože dokument se doručí přihlášením osoby, „která má s ohledem na rozsah svého oprávnění přístup k dodanému dokumentu“ (§ 17 odst. 3 zák. č. 300/2008 Sb., znění od 1. 1. 2026, ověřeno v e-Sbírce 28. 12. 2026). Samotné omezení v serveru by tedy doručení nezabránilo. Výjimku lze vědomě povolit klíčem `"allow_read_rights": true`. Hodnota musí být typu boolean. Změnu uloženého profilu server načte při dalším volání a ukončí původní relaci. U `send_sent` musí být zpráva pro stažení doručenky dohledatelná v seznamu odeslaných zpráv aktuální schránky (nejvýše prvních 5 000 záznamů).
 
 U Mobilního klíče lze oprávnění zjistit až po přihlášení. Pokud účet právo čtení má, přihlášení už mohlo doručit.

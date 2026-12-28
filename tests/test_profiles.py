@@ -47,6 +47,7 @@ def test_running_server_enforces_downgrade_and_removal(account, tmp_path):
     assert server.isds_list_messages(direction="sent")["status"] == "ok"
     config.save_profile_file(tmp_path, {"profiles": {}})
     assert server.isds_list_messages(direction="sent")["status"] == "error"
+    assert server.isds_download_message("1", sent=True)["status"] == "error"
 
 
 def test_receipt_requires_authenticated_sent_list(account, tmp_path, monkeypatch):
@@ -185,6 +186,8 @@ def test_rotation_and_removal_use_only_current_credentials(account, monkeypatch)
     new = server.settings().profile("office")
     assert new.environment == Environment.PROD and new.access == "send_only"
     assert (new.username(), new.secret()) == ("new-user", "new-code")
+    with server._client("office", "send") as c:
+        assert c.environment == Environment.PROD
     assert set(records) == {f"office:{new.revision}:username", f"office:{new.revision}:secret"}
     with pytest.raises(RuntimeError):
         old.secret()

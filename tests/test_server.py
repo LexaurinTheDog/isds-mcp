@@ -410,3 +410,22 @@ def test_send_only_refuses_account_with_read_rights(srv, monkeypatch):
     r = _call(s.isds_find_databox, box_id="abc1234")
     assert r["status"] == "error" and "§ 17" in json.dumps(r, ensure_ascii=False)
     assert not called
+
+
+def test_env_access_only_narrows_saved_profile(tmp_path, monkeypatch):
+    from isds_mcp import config
+    st = tmp_path / "st"
+    st.mkdir()
+    (st / "profiles.json").write_text(json.dumps({"default": "a", "profiles": {
+        "a": {"method": "password", "environment": "test", "access": "send_sent"}}}))
+    monkeypatch.setenv("ISDS_STATE_DIR", str(st))
+    monkeypatch.setenv("ISDS_A_ACCESS", "send_only")
+    settings = config.Settings.from_env()
+    assert settings.profile("a").access == "send_only"
+    assert settings.refresh_profiles().profile("a").access == "send_only"
+    monkeypatch.setenv("ISDS_A_ACCESS", "full")
+    assert config.Settings.from_env().profile("a").access == "send_sent"
+    assert settings.refresh_profiles().profile("a").access == "send_sent"
+    monkeypatch.setenv("ISDS_A_ACCESS", "typo")
+    with pytest.raises(RuntimeError):
+        settings.refresh_profiles()

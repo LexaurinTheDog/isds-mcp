@@ -53,6 +53,21 @@ def test_replaced_directory_rejected(paths):
         settings.attachment_size(str(file))
 
 
+def test_case_variant_requires_the_same_directory(paths, monkeypatch):
+    settings, root = paths
+    monkeypatch.setattr(config, "_CASE_INSENSITIVE", True)
+    alternate = root.with_name(root.name.upper())
+    alternate.mkdir(exist_ok=True)
+    (root / "file.pdf").write_bytes(b"allowed")
+    file = alternate / "file.pdf"
+    if alternate.samefile(root):
+        assert settings.read_attachment(str(file), 100)[1] == b"allowed"
+    else:
+        file.write_bytes(b"outside")
+        with pytest.raises(PermissionError):
+            settings.read_attachment(str(file), 100)
+
+
 def test_link_aliases_rejected(paths):
     settings, root = paths
     target = root / "ordinary"
