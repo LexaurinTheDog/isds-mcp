@@ -33,7 +33,7 @@
 <main id="obsah">
 <section class="hero">
   <div class="wrap">
-    <p class="eyebrow">Otevřený software · MIT · verze 0.1.1</p>
+    <p class="eyebrow">Otevřený software · MIT · verze 0.2.0</p>
     <h1>Datové schránky<br><em>pro AI agenty.</em></h1>
     <p class="lead">MCP server a Python knihovna pro český Informační systém datových schránek. Agent čte zprávy, kontroluje doručení, hledá adresáty a odesílá podání. Odeslání vždy až po výslovném souhlasu člověka.</p>
     <div class="cmd" role="group" aria-label="Instalace jedním příkazem">
@@ -52,7 +52,7 @@
 
 <section class="band">
   <div class="wrap facts">
-    <div><strong>10</strong><span>nástrojů s anotacemi čtení / zápis</span></div>
+    <div><strong>12</strong><span>nástrojů s anotacemi čtení / zápis</span></div>
     <div><strong>2 kroky</strong><span>koncept a potvrzení před odesláním</span></div>
     <div><strong>0</strong><span>telemetrie a serverů třetích stran</span></div>
     <div><strong>27. 12. 2026</strong><span>ověřeno proti ostrému ISDS</span></div>
@@ -76,6 +76,7 @@
           <tr><td><code>isds_send_message</code></td><td class="warn">nevratné</td><td>odešle schválený koncept</td></tr>
           <tr><td><code>isds_send_batch</code></td><td class="warn">nevratné</td><td>hromadné odeslání s limitem a prodlevou</td></tr>
           <tr><td><code>isds_list_profiles</code></td><td>čtení</td><td>nastavené schránky a stav odesílání</td></tr>
+          <tr><td><code>isds_login</code></td><td>přihlášení</td><td>Mobilní klíč: potvrzení v telefonu, relace jen v paměti</td></tr>
         </tbody>
       </table>
     </div>
@@ -93,7 +94,7 @@
       <li><strong>Odeslání ve dvou krocích.</strong> Koncept vrátí <code>draft_id</code> a potvrzovací kód. Bez obou nic neodejde.</li>
       <li><strong>Žádné duplicity.</strong> Deník odeslání zabrání tomu, aby stejná zpráva odešla dvakrát.</li>
       <li><strong>Kontrola příloh.</strong> Když se soubor po přípravě konceptu změní, odeslání se zastaví.</li>
-      <li><strong>Hesla zůstávají u vás.</strong> V systémové klíčence nebo proměnné prostředí, nikdy v odpovědi modelu.</li>
+      <li><strong>Přihlášení Mobilním klíčem.</strong> Každé přihlášení potvrdíte v aplikaci Mobilní klíč eGovernmentu. Údaje zůstávají v klíčence systému, agent je nikdy nevidí.</li>
       <li><strong>Bezpečné XML.</strong> <code>defusedxml</code>, escapování vstupů, kontrola ID schránek a zpráv.</li>
     </ol>
   </div>
@@ -110,34 +111,29 @@
 <section class="block alt" id="instalace">
   <div class="wrap">
     <h2>Instalace</h2>
-    <p class="muted">Potřebujete Python 3.11+ a <a href="https://docs.astral.sh/uv/">uv</a>. Heslo uložte do systémové klíčenky, ne do konfigurace.</p>
+    <p class="muted">Potřebujete Python 3.11+ a <a href="https://docs.astral.sh/uv/">uv</a>. Přihlašovací údaje zadáte jen v terminálu, uloží se do Klíčenky macOS, Správce pověření Windows nebo Secret Service na Linuxu. Agent je nikdy neuvidí.</p>
     <div class="grid">
       <article class="card">
-        <h3>Heslo do klíčenky</h3>
-        <pre><code>uvx --from 'isds-mcp[keyring]' \
-  isds-mcp set-password &lt;uzivatel&gt;</code></pre>
+        <h3>Profil schránky <span>jednou, v terminálu</span></h3>
+        <pre><code>uvx isds-mcp setup
+# Mobilní klíč nebo jméno a heslo,
+# údaje jen do klíčenky systému</code></pre>
       </article>
       <article class="card">
         <h3>Claude Code</h3>
-        <pre><code>claude mcp add isds \
-  -e ISDS_USERNAME=&lt;uzivatel&gt; \
-  -e ISDS_ENV=test -- uvx isds-mcp</code></pre>
+        <pre><code>claude mcp add isds -- uvx isds-mcp</code></pre>
       </article>
       <article class="card">
         <h3>Codex CLI <span>~/.codex/config.toml</span></h3>
         <pre><code>[mcp_servers.isds]
 command = "uvx"
-args = ["isds-mcp"]
-env = { ISDS_USERNAME = "&lt;uzivatel&gt;",
-        ISDS_ENV = "test" }</code></pre>
+args = ["isds-mcp"]</code></pre>
       </article>
       <article class="card">
         <h3>Cursor, Claude Desktop, Gemini CLI</h3>
         <pre><code>{ "mcpServers": { "isds": {
   "command": "uvx",
-  "args": ["isds-mcp"],
-  "env": { "ISDS_USERNAME": "&lt;uzivatel&gt;",
-           "ISDS_ENV": "test" } } } }</code></pre>
+  "args": ["isds-mcp"] } } }</code></pre>
       </article>
     </div>
     <p class="note">Plugin pro Claude se skillem pro práci s datovými schránkami: <code>/plugin install isds-mcp --marketplace LexaurinTheDog/isds-mcp</code></p>
@@ -151,9 +147,8 @@ env = { ISDS_USERNAME = "&lt;uzivatel&gt;",
       <table>
         <thead><tr><th scope="col">Proměnná</th><th scope="col">Výchozí</th><th scope="col">Význam</th></tr></thead>
         <tbody>
-          <tr><td><code>ISDS_USERNAME</code></td><td>–</td><td>přihlašovací jméno, heslo z klíčenky nebo <code>ISDS_PASSWORD</code></td></tr>
-          <tr><td><code>ISDS_ENV</code></td><td><code>test</code></td><td><code>test</code> (czebox.cz) nebo <code>prod</code></td></tr>
-          <tr><td><code>ISDS_PROFILES</code></td><td>–</td><td>více schránek, např. <code>advokat,firma</code></td></tr>
+          <tr><td><code>ISDS_DEFAULT_PROFILE</code></td><td>z <code>setup</code></td><td>výchozí profil schránky</td></tr>
+          <tr><td><code>ISDS_SECRET_BACKEND</code></td><td><code>auto</code></td><td>klíčenka systému, na Linuxu bez grafiky volitelně <code>file</code></td></tr>
           <tr><td><code>ISDS_ALLOW_SEND</code></td><td><code>false</code></td><td>povolí odesílání</td></tr>
           <tr><td><code>ISDS_FILE_ROOTS</code></td><td>aktuální složka</td><td>složky, ze kterých smí server číst přílohy</td></tr>
           <tr><td><code>ISDS_DOWNLOAD_DIR</code></td><td><code>~/.isds-mcp/downloads</code></td><td>kam se ukládají stažené zprávy</td></tr>

@@ -1,6 +1,6 @@
 [project]
 name = "isds-mcp"
-version = "0.1.1"
+version = "0.2.0"
 description = "MCP server and Python library for Czech data boxes (ISDS, datové schránky)"
 readme = "README.md"
 license = "MIT"
@@ -16,10 +16,10 @@ dependencies = [
   "httpx>=0.27",
   "defusedxml>=0.7.1",
   "mcp>=2.4,<3",
+  "keyring>=25",
 ]
 
 [project.optional-dependencies]
-keyring = ["keyring>=25"]
 dev = ["pytest>=8", "ruff>=0.8"]
 
 [project.scripts]

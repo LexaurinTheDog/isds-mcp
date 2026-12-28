@@ -96,22 +96,42 @@ def validate_dm_id(dm_id: str) -> str:
     return dm_id
 
 
-class IsdsClient:
-    """Synchronous ISDS client authenticated by username + password (HTTP Basic over TLS)."""
+USER_AGENT = "isds-mcp/0.2 (+https://github.com/LexaurinTheDog/isds-mcp)"
 
-    def __init__(self, username: str, password: str, environment: Environment | str = Environment.TEST,
-                 timeout: float = 60.0, transport: httpx.BaseTransport | None = None):
+
+class IsdsClient:
+    """Synchronous ISDS client.
+
+    * Password login: ``IsdsClient(username, password, env)`` - HTTP Basic over TLS on ws1.
+    * Mobile key login: ``isds_core.mobile_key.login(...)`` returns a session; pass it as
+      ``IsdsClient.from_session(session)``. Calls then go to ``/apps/DS/...`` with the cookie.
+    """
+
+    def __init__(self, username: str | None = None, password: str | None = None,
+                 environment: Environment | str = Environment.TEST, timeout: float = 60.0,
+                 transport: httpx.BaseTransport | None = None, *, http: httpx.Client | None = None,
+                 path_prefix: str = "", owns_http: bool = True):
         self.environment = Environment(environment)
-        self._http = httpx.Client(
-            base_url=self.environment.base_url,
-            auth=(username, password),
-            timeout=timeout,
-            transport=transport,
-            headers={"User-Agent": "isds-mcp/0.1.1 (+https://github.com/LexaurinTheDog/isds-mcp)"},
-        )
+        self._prefix = path_prefix
+        self._owns_http = owns_http
+        if http is not None:
+            self._http = http
+        else:
+            if not (username and password):
+                raise ValueError("Chybí přihlašovací jméno nebo heslo.")
+            self._http = httpx.Client(
+                base_url=self.environment.base_url, auth=(username, password), timeout=timeout,
+                transport=transport, headers={"User-Agent": USER_AGENT},
+            )
+
+    @classmethod
+    def from_session(cls, session) -> IsdsClient:
+        """Client bound to an authenticated Mobile key session (cookie). Does not close the session."""
+        return cls(environment=session.environment, http=session.http, path_prefix="/apps", owns_http=False)
 
     def close(self) -> None:
-        self._http.close()
+        if self._owns_http:
+            self._http.close()
 
     def __enter__(self):
         return self
@@ -128,11 +148,13 @@ class IsdsClient:
             "</soapenv:Body></soapenv:Envelope>"
         )
         try:
-            r = self._http.post(SERVICE_PATHS[service], content=envelope.encode("utf-8"),
+            r = self._http.post(self._prefix + SERVICE_PATHS[service], content=envelope.encode("utf-8"),
                                 headers={"Content-Type": "text/xml; charset=utf-8"})
         except httpx.HTTPError as e:
             raise IsdsHttpError(0, f"{operation}: spojení s ISDS selhalo ({e.__class__.__name__})") from e
-        if r.status_code == 401:
+        if r.status_code == 401 or (self._prefix and r.status_code in (301, 302, 303)):
+            if self._prefix:
+                raise IsdsAuthError("Relace Mobilního klíče vypršela nebo byla zrušena. Přihlaste se znovu.")
             raise IsdsAuthError("Přihlášení do ISDS selhalo (HTTP 401): zkontrolujte jméno, heslo a zda heslo nevypršelo.")
         if r.status_code != 200:
             raise IsdsHttpError(r.status_code, operation)

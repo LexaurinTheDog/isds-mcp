@@ -10,7 +10,8 @@ MCP server a Python knihovna pro **české datové schránky (ISDS)**. Funguje s
 
 | Nástroj | Typ | Popis |
 |---|---|---|
-| `isds_list_profiles` | čtení | nakonfigurované schránky a stav odesílání |
+| `isds_list_profiles` | čtení | nastavené profily (bez údajů), metoda přihlášení, stav relace |
+| `isds_login` / `isds_logout` | přihlášení | Mobilní klíč: notifikace do telefonu, relace jen v paměti |
 | `isds_get_box_info` | čtení | údaje o vlastní schránce |
 | `isds_list_messages` | čtení | přijaté a odeslané zprávy, stránkování, filtr data |
 | `isds_get_delivery_info` | čtení | události doručení, volitelně podepsaná doručenka ZFO |
@@ -28,10 +29,11 @@ Každý nástroj má `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint
 1. **Výchozí režim jen pro čtení.** Odesílání se zapíná proměnnou `ISDS_ALLOW_SEND=true`.
 2. **Odeslání ve dvou krocích.** `isds_prepare_message` vrátí `draft_id` a `confirmation_code`. Odeslat jde jen s oběma. Klient, který se před nevratnými nástroji ptá člověka, ukáže přesný koncept.
 3. **Žádné duplicity.** Každé odeslání se zapíše do deníku `~/.isds-mcp/journal.jsonl`. Shodný koncept se podruhé neodešle.
-4. **Kontrola souborů.** Soubory se čtou jen z `ISDS_FILE_ROOTS`. Pokud se soubor po přípravě konceptu změní (SHA-256), odeslání se odmítne.
-5. **Hromadné odeslání má limit.** `ISDS_MAX_BATCH` (výchozí 25 zpráv na volání), `ISDS_BATCH_DELAY` (výchozí 1 s).
-6. **Úspora tokenů.** Obsah příloh se modelu nevrací, jen cesty k souborům.
-7. **Bezpečné XML.** `defusedxml`, escapování všech vstupů, validace ID.
+4. **Přihlašovací údaje mimo agenta.** Zadávají se jen v terminálu (`isds-mcp setup`) a ukládají do úložiště operačního systému. Žádný nástroj je nepřijímá ani nevrací.
+5. **Kontrola souborů.** Soubory se čtou jen z `ISDS_FILE_ROOTS`. Pokud se soubor po přípravě konceptu změní (SHA-256), odeslání se odmítne.
+6. **Hromadné odeslání má limit.** `ISDS_MAX_BATCH` (výchozí 25 zpráv na volání), `ISDS_BATCH_DELAY` (výchozí 1 s).
+7. **Úspora tokenů.** Obsah příloh se modelu nevrací, jen cesty k souborům.
+8. **Bezpečné XML.** `defusedxml`, escapování všech vstupů, validace ID.
 
 ### Právní upozornění
 
@@ -41,51 +43,87 @@ Odeslání datové zprávy je právní úkon. Server se při každém volání p
 
 Je potřeba Python 3.11+ a [uv](https://docs.astral.sh/uv/).
 
+### 1. Profil schránky (jednou, v terminálu)
+
 ```bash
-uvx isds-mcp --help
-# heslo do systémové klíčenky (macOS Keychain, Windows Credential Manager, Secret Service)
-uvx --from 'isds-mcp[keyring]' isds-mcp set-password <uzivatel>
+uvx isds-mcp setup
 ```
 
-### Claude Code
+Průvodce se zeptá na název profilu, prostředí (`prod` nebo `test`), způsob přihlášení, přihlašovací jméno a heslo nebo komunikační kód. **Tajné údaje se zadávají jen zde a ukládají se jen do úložiště operačního systému.** Žádný MCP nástroj je nepřijímá ani nevrací, agent je tedy nikdy nevidí. Konfigurace MCP klienta neobsahuje žádné přihlašovací údaje.
+
+Další příkazy: `isds-mcp profiles`, `isds-mcp login <profil>` (test přihlášení), `isds-mcp remove <profil>`, `isds-mcp doctor` (které úložiště se používá).
+
+### 2. Připojení k agentovi
+
+#### Claude Code
 ```bash
-claude mcp add isds -e ISDS_USERNAME=<uzivatel> -e ISDS_ENV=test -- \
-  uvx isds-mcp
+claude mcp add isds -- uvx isds-mcp
 ```
 Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```
 /plugin install isds-mcp --marketplace LexaurinTheDog/isds-mcp
 ```
-Plugin obsahuje jen skill `datove-schranky`. Server se připojuje zvlášť podle návodů výše.
 
-### Codex CLI (`~/.codex/config.toml`)
+#### Codex CLI (`~/.codex/config.toml`)
 ```toml
 [mcp_servers.isds]
 command = "uvx"
 args = ["isds-mcp"]
-env = { ISDS_USERNAME = "<uzivatel>", ISDS_ENV = "test" }
 ```
 
-### Cursor, Claude Desktop, Gemini CLI, VS Code
+#### Cursor, Claude Desktop, Gemini CLI, VS Code
 ```json
-{ "mcpServers": { "isds": {
-  "command": "uvx",
-  "args": ["isds-mcp"],
-  "env": { "ISDS_USERNAME": "<uzivatel>", "ISDS_ENV": "test" } } } }
+{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp"] } } }
 ```
+
+## Přihlášení
+
+| Metoda | Podpora | Poznámka |
+|---|---|---|
+| **Mobilní klíč eGovernmentu** | ano, doporučeno | uživatelské jméno + komunikační kód, každé přihlášení potvrdíte v telefonu |
+| Jméno a heslo | ano | ISDS vyžaduje změnu hesla každých 90 dní |
+| Jméno, heslo a OTP, SMS nebo klientský certifikát | ne | ISDS je v API ruší (nejdříve březen 2027), nově je nelze zaregistrovat ([ISDS, prosinec 2026](https://datovka.gov.cz/info/files/2259_Info_pro_vyvojare_2026_12.pdf)) |
+| Identita občana (Bankovní identita, eObčanka, NIA ID) | ne | funguje jen v klientském portálu, ISDS ji pro webové služby nenabízí |
+| Systémový certifikát spisové služby | zatím ne | pro registrované spisové služby, plánováno |
+
+### Mobilní klíč
+
+1. V portálu datové schránky aktivujte Mobilní klíč: Nastavení › Možnosti přihlášení › Přihlášení Mobilním klíčem.
+2. Na stejné stránce v části „Přihlašování ostatních aplikací“ stiskněte **Vygenerovat přístupové údaje** a získáte komunikační kód.
+3. Spusťte `isds-mcp setup`, zvolte Mobilní klíč a zadejte jméno a komunikační kód.
+4. V agentovi požádejte o přihlášení. Nástroj `isds_login` pošle notifikaci do aplikace Mobilní klíč eGovernmentu. Po potvrzení platí relace do 30 minut nečinnosti, `isds_logout` ji ukončí.
+
+Přihlašovací cookie se drží jen v paměti běžícího serveru, na disk se nezapisuje.
+
+## Uložení přihlašovacích údajů
+
+| Systém | Úložiště | Poznámka |
+|---|---|---|
+| macOS | Klíčenka (Keychain) | bez další instalace |
+| Windows | Správce pověření (Windows Credential Manager) | šifrováno přihlášením do Windows (DPAPI) |
+| Linux s grafickým prostředím | Secret Service: GNOME Keyring, KWallet nebo KeePassXC | klíčenka musí být odemčená v rámci přihlášení |
+| Linux bez grafického prostředí (server, WSL, kontejner) | `ISDS_SECRET_BACKEND=file` → `~/.isds-mcp/secrets.json` | chráněno jen právy souboru 0600; server odmítne soubor čitelný pro ostatní |
+
+Výchozí volba `ISDS_SECRET_BACKEND=auto` použije systémovou klíčenku. Když na Linuxu žádná není, server skončí srozumitelnou chybou a do souboru nic tiše neuloží. Souborové úložiště je potřeba zvolit výslovně a na Windows není dostupné.
+
+Na Linuxu bez grafického prostředí doporučujeme nejprve zkusit Secret Service, například `gnome-keyring-daemon` v uživatelské relaci. Návod najdete v [dokumentaci knihovny keyring](https://github.com/jaraco/keyring#using-keyring-on-headless-linux-systems).
 
 ## Konfigurace
 
+Proměnné prostředí obsahují jen netajná nastavení.
+
 | Proměnná | Výchozí | Význam |
 |---|---|---|
-| `ISDS_USERNAME` / `ISDS_PASSWORD` | – | jeden profil `default`; heslo raději v klíčence |
-| `ISDS_ENV` | `test` | `test` (czebox.cz) nebo `prod` |
-| `ISDS_PROFILES` | – | více schránek, např. `advokat,firma` → `ISDS_ADVOKAT_USERNAME`, `ISDS_ADVOKAT_PASSWORD`, `ISDS_ADVOKAT_ENV` |
-| `ISDS_DEFAULT_PROFILE` | první profil | výchozí schránka |
+| `ISDS_DEFAULT_PROFILE` | z `isds-mcp setup` | výchozí profil |
 | `ISDS_ALLOW_SEND` | `false` | povolí odesílání |
-| `ISDS_FILE_ROOTS` | aktuální složka | složky pro přílohy (oddělovač `:`) |
+| `ISDS_FILE_ROOTS` | aktuální složka | složky pro přílohy (oddělovač `:`, na Windows `;`) |
 | `ISDS_DOWNLOAD_DIR` | `~/.isds-mcp/downloads` | kam se ukládají zprávy |
 | `ISDS_MAX_BATCH` / `ISDS_BATCH_DELAY` | `25` / `1.0` | limity hromadného odeslání |
+| `ISDS_MOBILE_KEY_TIMEOUT` | `120` | kolik sekund čekat na potvrzení v telefonu |
+| `ISDS_SECRET_BACKEND` | `auto` | `auto`, `keyring` nebo `file` |
+| `ISDS_STATE_DIR` | `~/.isds-mcp` | profily, koncepty, deník odeslání |
+
+Starší způsob přes `ISDS_USERNAME` a `ISDS_PASSWORD` (případně `ISDS_PROFILES`) zatím funguje pro přihlášení heslem, ale nedoporučuje se. Heslo v konfiguraci MCP klienta si může přečíst každý agent s přístupem k souborům.
 
 Testovací schránku zřizuje správce ISDS na `czebox.cz`.
 

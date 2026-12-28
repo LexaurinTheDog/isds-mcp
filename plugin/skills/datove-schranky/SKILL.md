@@ -9,7 +9,7 @@ Tento skill popisuje, jak bezpečně pracovat s českými datovými schránkami 
 
 ## Když nástroje chybí
 
-Pokud v relaci nejsou nástroje `isds_*`, nic nepředstírej. Řekni uživateli, že je potřeba připojit MCP server isds-mcp, a odkaž ho na návod: https://github.com/LexaurinTheDog/isds-mcp#readme. Přihlašovací údaje ke schránce si nikdy nevyžaduj do konverzace.
+Pokud v relaci nejsou nástroje `isds_*`, nic nepředstírej. Řekni uživateli, že je potřeba připojit MCP server isds-mcp, a odkaž ho na návod: https://github.com/LexaurinTheDog/isds-mcp#readme. Přihlašovací údaje ke schránce si nikdy nevyžaduj do konverzace, zadávají se jen v terminálu příkazem `isds-mcp setup`.
 
 ## Právní účinky, které musíš hlídat
 
@@ -19,6 +19,13 @@ Pokud v relaci nejsou nástroje `isds_*`, nic nepředstírej. Řekni uživateli,
 - U zpráv od jiných odesílatelů než orgánů veřejné moci se účinky řídí jinými pravidly. V pochybnostech na to uživatele upozorni a nic nepředpokládej.
 - **Stavy zprávy:** 1 podána, 2 časové razítko, 3 nedoručena (virus), 4 dodána, 5 doručena fikcí, 6 doručena přihlášením, 7 přečtena, 8 nedoručitelná, 9 smazána, 10 v datovém trezoru.
 - U podání soudu nebo úřadu uváděj spisovou značku adresáta (`recipient_file_mark`) a naše číslo jednací (`sender_ref`), pokud je uživatel zná.
+
+## Přihlášení
+
+- Přihlašovací údaje nikdy nežádej, nepřijímej ani nevypisuj. Když chybí profil, řekni uživateli, ať v terminálu spustí `isds-mcp setup`.
+- `isds_list_profiles` ukáže profily, metodu přihlášení a jestli je relace aktivní.
+- U profilu s Mobilním klíčem (`mobile_key`) zavolej `isds_login` až poté, co uživatele upozorníš, že mu přijde notifikace do aplikace Mobilní klíč eGovernmentu a že přihlášením se mohou doručit dodané dokumenty. Relace vyprší po 30 minutách nečinnosti, pak se přihlas znovu.
+- Po dokončení práce zavolej `isds_logout`.
 
 ## Čtení
 

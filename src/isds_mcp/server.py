@@ -26,17 +26,17 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from isds_core import Attachment, IsdsClient, IsdsError, OutgoingMessage
+from isds_core import Attachment, IsdsAuthError, IsdsClient, IsdsError, OutgoingMessage, mobile_key
 from isds_core.client import DEFAULT_MAX_MESSAGE_BYTES, validate_box_id, validate_dm_id
 
-from .config import KEYRING_SERVICE, Settings
+from .config import Settings
 
 INSTRUCTIONS = """Nástroje pro práci s českou datovou schránkou (ISDS) uživatele.
 Právní účinky: odeslání datové zprávy je nevratný právní úkon. Každé volání nástroje se přihlašuje do schránky;
 přihlášení doručuje dodané dokumenty orgánů veřejné moci (zák. č. 300/2008 Sb., § 17 odst. 3) a může spustit lhůty. Pro odeslání nejprve připravte koncept (isds_prepare_message), ukažte ho uživateli a odešlete až po
 jeho výslovném souhlasu."""
 
-mcp = MCPServer(name="isds-mcp", title="Datové schránky (ISDS)", instructions=INSTRUCTIONS, version="0.1.1")
+mcp = MCPServer(name="isds-mcp", title="Datové schránky (ISDS)", instructions=INSTRUCTIONS, version="0.2.0")
 _settings: Settings | None = None
 
 
@@ -47,9 +47,38 @@ def settings() -> Settings:
     return _settings
 
 
-def _client(profile: str | None) -> IsdsClient:
+_sessions: dict[str, mobile_key.MobileKeySession] = {}
+
+
+class _SessionClient:
+    """Context manager that reuses a Mobilní klíč session and refreshes its idle timer."""
+
+    def __init__(self, name: str, session: mobile_key.MobileKeySession):
+        self.name, self.session = name, session
+        self.client = IsdsClient.from_session(session)
+
+    def __enter__(self) -> IsdsClient:
+        return self.client
+
+    def __exit__(self, exc_type, exc, tb):
+        if isinstance(exc, IsdsAuthError):
+            _sessions.pop(self.name, None)
+        else:
+            self.session.touch()
+
+
+def _client(profile: str | None):
     p = settings().profile(profile)
-    return IsdsClient(p.username, p.password(), p.environment)
+    if p.method == "mobile_key":
+        sess = _sessions.get(p.name)
+        if sess is None or sess.expired():
+            _sessions.pop(p.name, None)
+            raise RuntimeError(
+                f"Profil '{p.name}' se přihlašuje Mobilním klíčem a není přihlášen. Zavolejte isds_login "
+                "a požádejte uživatele, aby přihlášení potvrdil v aplikaci Mobilní klíč eGovernmentu."
+            )
+        return _SessionClient(p.name, sess)
+    return IsdsClient(p.username(), p.secret(), p.environment)
 
 
 def _ok(**data) -> dict:
@@ -91,7 +120,49 @@ def isds_list_profiles() -> dict:
     """Vypíše nakonfigurované profily datových schránek (bez hesel) a zda je povoleno odesílání."""
     s = settings()
     return _ok(default=s.default_profile, allow_send=s.allow_send,
-               profiles=[{"name": p.name, "environment": p.environment.value} for p in s.profiles.values()])
+               profiles=[{**p.public(), "logged_in": p.method == "password" or (
+                   p.name in _sessions and not _sessions[p.name].expired())} for p in s.profiles.values()])
+
+
+@mcp.tool(
+    name="isds_login",
+    title="Přihlásit Mobilním klíčem",
+    annotations=ToolAnnotations(title="Přihlásit Mobilním klíčem", read_only_hint=False, destructive_hint=False,
+                                idempotent_hint=True, open_world_hint=True),
+)
+@_guard
+def isds_login(profile: Profile = None) -> dict:
+    """Přihlásí profil Mobilním klíčem eGovernmentu. Uživatel dostane notifikaci do telefonu a musí přihlášení
+    potvrdit (výchozí limit 2 minuty). Přihlášení do schránky může doručit dodané dokumenty."""
+    s = settings()
+    p = s.profile(profile)
+    if p.method != "mobile_key":
+        return _ok(profile=p.name, method=p.method, message="Profil používá jméno a heslo, přihlášení není potřeba.")
+    old = _sessions.pop(p.name, None)
+    if old:
+        old.logout()
+    sess = mobile_key.login(p.username(), p.secret(), p.environment, timeout_s=s.mobile_key_timeout_s)
+    _sessions[p.name] = sess
+    with IsdsClient.from_session(sess) as c:
+        box = c.owner_info()
+    return _ok(profile=p.name, method=p.method, box=box.to_dict(),
+               message="Přihlášeno. Relace vyprší po 30 minutách nečinnosti.")
+
+
+@mcp.tool(
+    name="isds_logout",
+    title="Odhlásit ze schránky",
+    annotations=ToolAnnotations(title="Odhlásit ze schránky", read_only_hint=False, destructive_hint=False,
+                                idempotent_hint=True, open_world_hint=True),
+)
+@_guard
+def isds_logout(profile: Profile = None) -> dict:
+    """Ukončí relaci Mobilního klíče a zneplatní přihlašovací cookie v ISDS."""
+    p = settings().profile(profile)
+    sess = _sessions.pop(p.name, None)
+    if sess:
+        sess.logout()
+    return _ok(profile=p.name, logged_out=bool(sess))
 
 
 @mcp.tool(name="isds_get_box_info", title="Údaje o vlastní schránce", annotations=_ro("Údaje o vlastní schránce"))
@@ -380,17 +451,18 @@ def main(argv: list[str] | None = None) -> None:
 
     logging.getLogger("httpx").setLevel(logging.WARNING)
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == ["set-password"] and len(argv) == 2:
-        import getpass
+    if argv and argv[0] in ("setup", "profiles", "remove", "login", "set-password", "doctor"):
+        from . import cli
 
-        import keyring
-
-        keyring.set_password(KEYRING_SERVICE, argv[1], getpass.getpass(f"Heslo ISDS pro {argv[1]}: "))
-        print("Heslo uloženo do systémové klíčenky.")
-        return
+        raise SystemExit(cli.run(argv))
     if argv and argv[0] in ("-h", "--help"):
-        print("Použití: isds-mcp            spustí MCP server (stdio)\n"
-              "         isds-mcp set-password <uživatel>   uloží heslo do klíčenky")
+        print("Použití:\n"
+              "  isds-mcp                    spustí MCP server (stdio)\n"
+              "  isds-mcp setup              založí nebo upraví profil schránky (údaje do klíčenky)\n"
+              "  isds-mcp profiles           vypíše profily (bez tajných údajů)\n"
+              "  isds-mcp doctor             ukáže, kam se ukládají tajné údaje\n"
+              "  isds-mcp login <profil>     vyzkouší přihlášení\n"
+              "  isds-mcp remove <profil>    smaže profil i údaje z klíčenky")
         return
     mcp.run("stdio")
 
