@@ -76,7 +76,7 @@ Další příkazy: `isds-mcp profiles`, `isds-mcp login <profil>` (test přihlá
 
 #### Claude Code
 ```bash
-claude mcp add isds -- uvx isds-mcp@0.3.1
+claude mcp add isds -- uvx isds-mcp@0.4.0
 ```
 Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```
@@ -87,7 +87,7 @@ Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```toml
 [mcp_servers.isds]
 command = "uvx"
-args = ["isds-mcp@0.3.1"]
+args = ["isds-mcp@0.4.0"]
 ```
 
 #### Claude Desktop
@@ -95,7 +95,7 @@ Podrobný ověřený návod: [docs/claude-desktop.md](docs/claude-desktop.md). N
 
 #### Cursor, Gemini CLI, VS Code
 ```json
-{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.3.1"] } } }
+{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.4.0"] } } }
 ```
 
 ## Přihlášení
