@@ -35,12 +35,7 @@ def _flag(name: str, default: bool = False) -> bool:
 def keychain_get(profile: str, item: str) -> str | None:
     from . import secrets
 
-    try:
-        return secrets.store().get(f"{profile}:{item}")
-    except secrets.SecretStoreError:
-        raise
-    except Exception:  # noqa: BLE001 - backends raise various errors (locked keyring, D-Bus...)
-        return None
+    return secrets.store().get(f"{profile}:{item}")
 
 
 def keychain_set(profile: str, item: str, value: str) -> None:

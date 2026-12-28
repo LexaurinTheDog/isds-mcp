@@ -45,6 +45,21 @@ Je potřeba Python 3.11+ a [uv](https://docs.astral.sh/uv/).
 
 ### 1. Profil schránky (jednou, v terminálu)
 
+Nejjednodušší je průvodce **isds-setup**: jeden malý program bez instalace Pythonu. Stáhněte ho pro svůj systém z [posledního vydání](https://github.com/LexaurinTheDog/isds-mcp/releases/latest) a spusťte:
+
+| Systém | Soubor | Spuštění |
+|---|---|---|
+| macOS (Apple Silicon) | `isds-setup-aarch64-apple-darwin.tar.gz` | rozbalit, `./isds-setup` |
+| macOS (Intel) | `isds-setup-x86_64-apple-darwin.tar.gz` | rozbalit, `./isds-setup` |
+| Windows | `isds-setup-x86_64-pc-windows-msvc.zip` | rozbalit, dvojklik na `isds-setup.exe` |
+| Linux | `isds-setup-x86_64-unknown-linux-gnu.tar.gz` | rozbalit, `./isds-setup` (bez klíčenky: `./isds-setup --soubor`) |
+
+Kontrolní součty jsou v souboru `SHA256SUMS` u vydání. Průvodce má pět kroků, údaje se zadávají bez zobrazení, ověří se zpětným čtením a v paměti se po uložení přepíší nulami. Zdrojový kód je ve složce [`setup-tool/`](setup-tool/).
+
+Na macOS se při prvním spuštění serveru objeví dialog Klíčenky „python chce použít důvěrné informace…“. Zvolte **Vždy povolit**. Klíčenka tím pustí k údajům jen server isds-mcp.
+
+Stejného výsledku dosáhnete i bez průvodce příkazem:
+
 ```bash
 uvx isds-mcp setup
 ```

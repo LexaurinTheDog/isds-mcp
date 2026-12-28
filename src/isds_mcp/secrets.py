@@ -54,15 +54,29 @@ class KeyringStore:
                 )
         self.label = label
 
+    # One keychain item per secret: service "isds-mcp:<profile>:<item>", account "isds-mcp".
+    # The same layout is written by the Rust helper (setup-tool/), so both read each other's entries:
+    # macOS generic password (service, account), Windows target name == service,
+    # Secret Service attributes {service, username}.
     def get(self, key: str) -> str | None:
-        return self._k.get_password(SERVICE, key)
+        try:
+            return self._k.get_password(f"{SERVICE}:{key}", SERVICE)
+        except self._k.errors.KeyringLocked as e:
+            raise SecretStoreError("Klíčenka je zamčená. Odemkněte ji a zkuste to znovu.") from e
+        except self._k.errors.KeyringError as e:
+            if "-25308" in str(e) or "-128" in str(e):
+                raise SecretStoreError(
+                    "Klíčenka nepovolila přístup. Spusťte v terminálu `isds-mcp login <profil>` a v dialogu "
+                    "Klíčenky zvolte Vždy povolit."
+                ) from e
+            raise SecretStoreError(f"Čtení z klíčenky selhalo: {e}") from e
 
     def set(self, key: str, value: str) -> None:
-        self._k.set_password(SERVICE, key, value)
+        self._k.set_password(f"{SERVICE}:{key}", SERVICE, value)
 
     def delete(self, key: str) -> None:
         try:
-            self._k.delete_password(SERVICE, key)
+            self._k.delete_password(f"{SERVICE}:{key}", SERVICE)
         except self._k.errors.PasswordDeleteError:
             pass
 

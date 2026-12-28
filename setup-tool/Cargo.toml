@@ -1,0 +1,29 @@
+[package]
+name = "isds-setup"
+version = "0.2.0"
+edition = "2021"
+description = "Průvodce, který bezpečně uloží přihlašovací údaje k datové schránce do klíčenky systému pro isds-mcp"
+license = "MIT"
+repository = "https://github.com/LexaurinTheDog/isds-mcp"
+authors = ["Vojtěch Říha"]
+
+[dependencies]
+rpassword = "7"
+serde_json = "1"
+zeroize = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

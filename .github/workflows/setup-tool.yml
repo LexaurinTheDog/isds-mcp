@@ -1,0 +1,74 @@
+name: isds-setup (Rust)
+on:
+  push:
+    paths: ["setup-tool/**", "src/isds_mcp/secrets.py", ".github/workflows/setup-tool.yml"]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, exe: isds-setup }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc, exe: isds-setup.exe }
+          - { os: macos-latest, target: aarch64-apple-darwin, exe: isds-setup }
+          - { os: macos-latest, target: x86_64-apple-darwin, exe: isds-setup }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: setup-tool
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config gnome-keyring dbus-x11
+      - run: cargo clippy --release --all-targets --target ${{ matrix.target }} -- -D warnings
+      - run: cargo test --release --target ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }} --bin isds-setup --example interop
+      - uses: astral-sh/setup-uv@v5
+        if: matrix.target != 'x86_64-apple-darwin'
+      - name: Interop Rust <-> Python (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          uv venv -p 3.12 && uv pip install -e ..
+          uv run --no-sync python interop_check.py target/${{ matrix.target }}/release/examples/interop.exe
+      - name: Interop Rust <-> Python (Linux Secret Service)
+        if: runner.os == 'Linux'
+        run: |
+          uv venv -p 3.12 && uv pip install -e ..
+          dbus-run-session -- bash -c '
+            echo -n ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            uv run --no-sync python interop_check.py target/${{ matrix.target }}/release/examples/interop'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: isds-setup-${{ matrix.target }}
+          path: setup-tool/target/${{ matrix.target }}/release/${{ matrix.exe }}
+  release:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist }
+      - run: |
+          cd dist
+          for d in isds-setup-*; do
+            t=${d#isds-setup-}
+            if [ -f "$d/isds-setup.exe" ]; then (cd "$d" && zip -q "../isds-setup-$t.zip" isds-setup.exe)
+            else (cd "$d" && chmod +x isds-setup && tar czf "../isds-setup-$t.tar.gz" isds-setup); fi
+          done
+          sha256sum isds-setup-*.zip isds-setup-*.tar.gz > SHA256SUMS
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" dist/isds-setup-*.zip dist/isds-setup-*.tar.gz dist/SHA256SUMS -R "${{ github.repository }}" --clobber
