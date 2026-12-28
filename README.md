@@ -10,7 +10,7 @@ MCP server a Python knihovna pro **české datové schránky (ISDS)**. Funguje s
 
 | Nástroj | Typ | Popis |
 |---|---|---|
-| `isds_list_profiles` | čtení | nastavené profily (bez údajů), metoda přihlášení, stav relace |
+| `isds_list_profiles` | správa relací | vypíše profily a stav přihlášení, ukončí relace změněných nebo smazaných profilů |
 | `isds_login` / `isds_logout` | přihlášení | Mobilní klíč: notifikace do telefonu, relace jen v paměti |
 | `isds_get_box_info` | čtení | údaje o vlastní schránce |
 | `isds_list_messages` | čtení | přijaté a odeslané zprávy, stránkování, filtr data |
@@ -28,7 +28,7 @@ Každý nástroj má `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint
 
 1. **Výchozí režim jen pro čtení.** Odesílání se zapíná proměnnou `ISDS_ALLOW_SEND=true`.
 2. **Odeslání schvaluje člověk.** `isds_prepare_message` uloží podepsaný koncept (HMAC, platnost 24 hodin) a vrátí jen `draft_id`. `isds_send_message` si pak vyžádá souhlas přímo od člověka: v dialogu MCP klienta (elicitation) s úplným přehledem adresáta, věci a příloh, nebo, pokud klient dialog neumí, příkazem `isds-mcp approve <draft_id>` v terminálu, kde uživatel napíše `ODESLAT`. Agent souhlas sám vytvořit nemůže přes žádný nástroj. Koncept upravený po přípravě se odmítne. Schválení v terminálu platí 15 minut, jen pro zobrazený koncept a jen na jeden pokus. Proměnná `ISDS_REQUIRE_TERMINAL_APPROVAL=true` vypne schvalování dialogem a vyžaduje vždy terminál.
-3. **Žádné duplicity.** Každé odeslání se zapíše do deníku `~/.isds-mcp/journal.jsonl`. Shodný koncept se podruhé neodešle.
+3. **Ochrana proti duplicitám.** Před odesláním server ověří ID schránky odesílatele a uloží pokus do deníku `~/.isds-mcp/journal.jsonl`. Při výpadku nebo neúplném potvrzení zablokuje opakování. Nejdříve zkontrolujte odeslané zprávy v ISDS. Při porovnávání nových záznamů se nebere v úvahu umístění souborů ani změna údajů o adresátovi ve vyhledávači. U starších záznamů lze zjistit pouze shodu celého původního konceptu.
 4. **Přihlašovací údaje mimo agenta.** Zadávají se jen v terminálu (`isds-mcp setup`) a ukládají do úložiště operačního systému. Žádný nástroj je nepřijímá ani nevrací.
 5. **Kontrola souborů.** Přílohy se čtou jen ze složek v `ISDS_FILE_ROOTS`; bez nastavení nelze přikládat nic. Domovská složka ani kořen disku jako povolená složka nejdou, skryté soubory a složky (začínající tečkou), soubory jako `*.env`, `*.key`, `*.pem` nebo s „heslo“, „token“, „secret“ v názvu a soubory ve složce serveru se nikdy nepřiloží (bez ohledu na velká a malá písmena). Pokud se soubor po přípravě konceptu změní (SHA-256), odeslání se odmítne. Stažené soubory se ukládají s právy 0600, bez přepisu, bez následování symbolických odkazů a s příznakem „staženo z internetu“ (Windows Mark-of-the-Web, macOS karanténa), takže Office u nich blokuje makra.
 6. **Obsah zpráv je nedůvěryhodný.** Předmět, odesílatel a názvy příloh pocházejí od třetích stran; server z nich odstraní řídicí a obousměrné znaky (např. U+202E) a agentovi výslovně říká, že jde o data, ne pokyny.
@@ -127,11 +127,11 @@ Každý profil má jednu ze tří úrovní přístupu (`access` v `profiles.json
 | `send_sent` | odesílat, seznam odeslaných, stažení odeslané zprávy, doručenky odeslaných zpráv | cokoli s přijatými zprávami |
 | `send_only` | odesílat, vyhledat adresáta, informace o schránce | číst seznamy i zprávy |
 
-Server omezení vynucuje u každého nástroje. Navíc u profilů `send_sent` a `send_only` před prvním úkonem zjistí oprávnění účtu (`GetUserInfoFromLogin`, které nedoručuje). Pokud účet smí číst přijaté zprávy, server ho odmítne, protože dokument se doručí přihlášením osoby, „která má s ohledem na rozsah svého oprávnění přístup k dodanému dokumentu“ (§ 17 odst. 3 zák. č. 300/2008 Sb., znění od 1. 1. 2026, ověřeno v e-Sbírce 28. 12. 2026). Samotné omezení v serveru by tedy doručení nezabránilo. Výjimku lze vědomě povolit klíčem `"allow_read_rights": true`.
+Server omezení vynucuje u každého nástroje. Navíc u profilů `send_sent` a `send_only` před každým úkonem ověří oprávnění účtu (`GetUserInfoFromLogin`, které nedoručuje). Pokud účet smí číst přijaté zprávy, server ho odmítne, protože dokument se doručí přihlášením osoby, „která má s ohledem na rozsah svého oprávnění přístup k dodanému dokumentu“ (§ 17 odst. 3 zák. č. 300/2008 Sb., znění od 1. 1. 2026, ověřeno v e-Sbírce 28. 12. 2026). Samotné omezení v serveru by tedy doručení nezabránilo. Výjimku lze vědomě povolit klíčem `"allow_read_rights": true`. Hodnota musí být typu boolean. Změnu uloženého profilu server načte při dalším volání a ukončí původní relaci. U `send_sent` musí být zpráva pro stažení doručenky dohledatelná v seznamu odeslaných zpráv aktuální schránky (nejvýše prvních 5 000 záznamů).
 
 U Mobilního klíče lze oprávnění zjistit až po přihlášení. Pokud účet právo čtení má, přihlášení už mohlo doručit.
 
-Jak připravit účet jen pro odesílání: oprávněná osoba nebo administrátor schránky v portálu ISDS (Nastavení › Uživatelé) založí pověřenou osobu s právy „Posílat zprávy a číst odeslané“ a „Vyhledávat schránky“, u `send_sent` i „Zobrazovat seznamy a doručenky“. Nesmí mít „Číst všechny zprávy“ ani „Číst zprávy kromě do vlastních rukou“. `isds-mcp test` vypíše oprávnění účtu.
+Jak připravit účet jen pro odesílání: oprávněná osoba nebo administrátor schránky v portálu ISDS (Nastavení › Uživatelé) založí pověřenou osobu s právy „Posílat zprávy a číst odeslané“ a „Vyhledávat schránky“, u `send_sent` i „Zobrazovat seznamy a doručenky“. Nesmí mít „Číst všechny zprávy“ ani „Číst zprávy kromě do vlastních rukou“. `isds-mcp login <profil>` vypíše oprávnění účtu.
 
 ## Uložení přihlašovacích údajů
 
@@ -180,11 +180,23 @@ with IsdsClient("uzivatel", "heslo", "test") as c:
         print(m.dm_id, m.sender, m.subject, m.status_text)
 ```
 
+## Aktualizace z verze 0.4.0 a starších
+
+Při práci se zdrojovým kódem používejte server, příkazovou řádku a průvodce ze stejné revize. Ukázky s verzí 0.4.0 výše spouštějí vydanou verzi bez těchto změn. Před úpravou profilů ukončete starší servery. Původní profily lze načíst. Po novém uložení profilu už starší server nenajde jeho přihlašovací údaje. Při změně či odstranění profilu použijte stejné úložiště jako při jeho vytvoření. Změna úložiště nesmaže údaje z původního úložiště.
+
+Staré koncepty připravte a schvalte znovu. U smíšené dávky se v dialogu zobrazí všechny zprávy včetně dříve schválených. Složky v `ISDS_FILE_ROOTS` musí při spuštění existovat. Používejte skutečné cesty bez odkazů, na Windows místní disk. Soubory s více pevnými odkazy nelze přikládat.
+
 ## Vývoj
 
 ```bash
 uv venv && uv pip install -e '.[dev]' && pytest -q && ruff check src tests
 ```
+
+### Vydání
+
+1. Aktualizujte čísla verzí serveru, průvodce a příkladů v dokumentaci. Změny slučte přes pull request do `main`.
+2. Správce označí sloučený commit tagem `vX.Y.Z` a odešle tag na GitHub. Po kontrolách vznikne koncept vydání se čtyřmi archivy a souborem `SHA256SUMS`.
+3. Zkontrolujte tag, obsah archivů a kontrolní součty. Doplňte poznámky a zveřejněte koncept v rozhraní GitHubu. Zveřejnění spustí publikaci na PyPI. U neměnných vydání nelze později doplnit ani nahradit soubory.
 
 ## Původ
 

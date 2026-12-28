@@ -5,12 +5,15 @@ on:
 permissions: {}
 jobs:
   build:
+    if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Verify release tag and source
+        run: python3 .github/scripts/verify_release.py
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with: { enable-cache: false }
       - run: uv build --no-sources

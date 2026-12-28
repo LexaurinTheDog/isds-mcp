@@ -5,8 +5,11 @@ These commands are deliberately not exposed as MCP tools: an agent never sees or
 
 from __future__ import annotations
 
+import contextlib
 import getpass
+import os
 import sys
+from secrets import token_hex
 
 from isds_core import Environment, IsdsClient, IsdsError, mobile_key
 
@@ -15,6 +18,7 @@ from .config import (
     NAME_RE,
     Settings,
     keychain_delete,
+    keychain_get,
     keychain_set,
     load_profile_file,
     save_profile_file,
@@ -39,10 +43,35 @@ def _require_tty() -> None:
         raise SystemExit(2)
 
 
+@contextlib.contextmanager
+def _edit_profiles(settings: Settings):
+    """Serialize setup and removal with the Rust wizard, including updates to the POSIX secret file."""
+    from .safety import private_dir
+
+    path = private_dir(settings.state_dir) / "profiles.lock"
+    if path.is_symlink():
+        raise PermissionError(f"{path} je symbolický odkaz.")
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        data = load_profile_file(settings.state_dir)
+        if settings.refresh_profiles().profiles != settings.profiles:
+            raise RuntimeError("Profily se mezitím změnily. Spusťte příkaz znovu.")
+        yield data
+    finally:
+        os.close(fd)
+
+
 def setup() -> int:
     _require_tty()
     s = Settings.from_env()
-    data = load_profile_file(s.state_dir)
     from . import secrets
 
     print("Nastavení profilu datové schránky.")
@@ -58,7 +87,10 @@ def setup() -> int:
           "  1 = odesílání i příjem (čtení a stahování přijatých zpráv)\n"
           "  2 = odesílání a odeslané zprávy (seznam, doručenky, stažení odeslaných; přijaté nikdy)\n"
           "  3 = jen odesílání")
-    access = {"1": "full", "2": "send_sent", "3": "send_only"}[_ask("Volba", "1", ("1", "2", "3"))]
+    old = s.profiles.get(name)
+    choices = {"1": "full", "2": "send_sent", "3": "send_only"}
+    default_access = next((k for k, v in choices.items() if old and old.access == v), "1")
+    access = choices[_ask("Volba", default_access, tuple(choices))]
     allow_read = False
     if access != "full":
         print("\nPro omezený přístup použijte účet pověřené osoby, která v ISDS NEMÁ právo číst přijaté zprávy\n"
@@ -77,15 +109,26 @@ def setup() -> int:
     if not secret:
         print("Prázdný údaj, nic neukládám.", file=sys.stderr)
         return 1
-    keychain_set(name, "username", username)
-    keychain_set(name, "secret", secret)
-    data["profiles"][name] = {"method": method, "environment": env, "access": access}
-    if allow_read:
-        data["profiles"][name]["allow_read_rights"] = True
-    if not data.get("default") or _ask("Nastavit jako výchozí profil? (a/n)", "a", ("a", "n")) == "a":
-        data["default"] = name
-    save_profile_file(s.state_dir, data)
-    from . import secrets
+    make_default = not s.profiles or _ask("Nastavit jako výchozí profil? (a/n)", "a", ("a", "n")) == "a"
+    revision = token_hex(16)
+    key = f"{name}:{revision}"
+    with _edit_profiles(s) as data:
+        data["profiles"][name] = {"method": method, "environment": env, "access": access, "revision": revision}
+        if allow_read:
+            data["profiles"][name]["allow_read_rights"] = True
+        if not data.get("default") or make_default:
+            data["default"] = name
+        try:
+            for item, value in (("username", username), ("secret", secret)):
+                keychain_set(key, item, value)
+                if keychain_get(key, item) != value:
+                    raise RuntimeError("Uložené údaje se nepodařilo ověřit.")
+            save_profile_file(s.state_dir, data)
+        except Exception:
+            keychain_delete(key)
+            raise
+        if old and old.source == "keychain":
+            keychain_delete(old.credential_key)
 
     print(f"\nProfil '{name}' uložen. Jméno i tajný údaj jsou v úložišti: {secrets.describe()}.")
     if _ask("Vyzkoušet přihlášení hned? (a/n)", "a", ("a", "n")) == "a":
@@ -98,35 +141,35 @@ def login(name: str) -> int:
     s = Settings.from_env()
     p = s.profile(name)
     try:
-        if p.method == "mobile_key":
-            sess = mobile_key.login(p.username(), p.secret(), p.environment, timeout_s=s.mobile_key_timeout_s,
-                                    on_waiting=lambda: print("Potvrďte přihlášení v aplikaci Mobilní klíč eGovernmentu…"))
-            try:
-                with IsdsClient.from_session(sess) as c:
-                    user = c.user_info()
-                    box = c.owner_info()
-            finally:
-                sess.logout()
-        else:
-            with IsdsClient(p.username(), p.secret(), p.environment) as c:
-                user = c.user_info()  # does not cause delivery
-                box = c.owner_info()
+        with contextlib.ExitStack() as stack:
+            if p.method == "mobile_key":
+                sess = mobile_key.login(
+                    p.username(), p.secret(), p.environment, timeout_s=s.mobile_key_timeout_s,
+                    on_waiting=lambda: print("Potvrďte přihlášení v aplikaci Mobilní klíč eGovernmentu…"))
+                stack.callback(sess.logout)
+                c = stack.enter_context(IsdsClient.from_session(sess))
+            else:
+                c = stack.enter_context(IsdsClient(p.username(), p.secret(), p.environment))
+            user = c.user_info()
+            restricted = p.access != "full" and user.can_read_received
+            box = None if restricted and not p.allow_read_rights else c.owner_info()
     except (IsdsError, RuntimeError) as e:
         print(f"Přihlášení selhalo: {e}", file=sys.stderr)
         return 1
-    print(f"Přihlášení v pořádku: schránka {box.box_id} ({box.box_type}), {box.name}.")
+    if box is not None:
+        print(f"Přihlášení v pořádku: schránka {box.box_id} ({box.box_type}), {box.name}.")
     u = user.to_dict()
     yes = lambda b: "ano" if b else "ne"  # noqa: E731
     print(f"Účet: {u['user_type']}, práva: číst přijaté {yes(u['can_read_received'])}, do vlastních rukou "
           f"{yes(u['can_read_personal_delivery'])}, odesílat {yes(u['can_send'])}, seznamy a doručenky "
           f"{yes(u['can_view_lists'])}, vyhledávat {yes(u['can_search'])}.")
     print(f"Nastavený přístup agenta: {ACCESS_LABELS[p.access]}.")
-    if p.access != "full" and user.can_read_received:
+    if restricted:
         print("POZOR: účet smí číst přijaté zprávy, takže každé jeho přihlášení doručuje dodané dokumenty.\n"
               + ("Profil to výslovně povoluje." if p.allow_read_rights else
                  "Server tento účet pro omezený profil odmítne. Použijte pověřenou osobu bez práva čtení."))
         return 0 if p.allow_read_rights else 1
-    if not user.can_send and p.allows("send"):
+    if not u["can_send"] and p.allows("send"):
         print("POZOR: účet nemá právo odesílat zprávy.")
     return 0
 
@@ -143,15 +186,18 @@ def profiles() -> int:
 
 def remove(name: str) -> int:
     _require_tty()
+    s = Settings.from_env()
+    if not NAME_RE.fullmatch(name) or name not in s.profiles or s.profiles[name].source != "keychain":
+        print("Zadejte název existujícího uloženého profilu.", file=sys.stderr)
+        return 1
     if _ask(f"Opravdu smazat profil '{name}' i jeho údaje z klíčenky? (a/n)", "n", ("a", "n")) != "a":
         return 1
-    s = Settings.from_env()
-    data = load_profile_file(s.state_dir)
-    data["profiles"].pop(name, None)
-    if data.get("default") == name:
-        data["default"] = next(iter(data["profiles"]), None)
-    save_profile_file(s.state_dir, data)
-    keychain_delete(name)
+    with _edit_profiles(s) as data:
+        del data["profiles"][name]
+        if data.get("default") == name:
+            data["default"] = next(iter(data["profiles"]), None)
+        save_profile_file(s.state_dir, data)
+        keychain_delete(s.profiles[name].credential_key)
     print(f"Profil '{name}' i údaje v klíčence smazány.")
     return 0
 

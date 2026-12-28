@@ -74,6 +74,24 @@ impl Store {
                 .unwrap_or(false),
         }
     }
+
+    pub fn remove(&self, key: &str) -> Result<(), String> {
+        match self {
+            Store::Keyring => match Self::entry(key).and_then(|e| e.delete_credential()) {
+                Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+                Err(e) => Err(format!("Smazání položky v klíčence selhalo: {e}")),
+            },
+            #[cfg(unix)]
+            Store::File(p) => {
+                let mut m = file_load(p)?;
+                if let Some(Value::String(mut v)) = m.remove(key) {
+                    v.zeroize();
+                    file_save(p, m)?;
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 /// Atomically write `data` to `p` with mode 0600: random temp name, O_EXCL + O_NOFOLLOW, fsync, rename.
@@ -150,6 +168,11 @@ pub fn file_load(p: &PathBuf) -> Result<Map<String, Value>, String> {
 pub fn file_set(p: &PathBuf, key: &str, value: &str) -> Result<(), String> {
     let mut m = file_load(p)?;
     m.insert(key.to_string(), Value::String(value.to_string()));
+    file_save(p, m)
+}
+
+#[cfg(unix)]
+fn file_save(p: &Path, mut m: Map<String, Value>) -> Result<(), String> {
     let data = Zeroizing::new(serde_json::to_vec(&m).map_err(|e| e.to_string())?);
     for v in m.values_mut() {
         if let Value::String(s) = v {
@@ -157,26 +180,4 @@ pub fn file_set(p: &PathBuf, key: &str, value: &str) -> Result<(), String> {
         }
     }
     write_private(p, &data)
-}
-
-#[allow(dead_code)] // used by examples/interop.rs
-impl Store {
-    pub fn get(&self, key: &str) -> Option<String> {
-        match self {
-            Store::Keyring => Self::entry(key).and_then(|e| e.get_password()).ok(),
-            #[cfg(unix)]
-            Store::File(p) => file_load(p)
-                .ok()
-                .and_then(|m| m.get(key).and_then(|v| v.as_str().map(String::from))),
-        }
-    }
-
-    pub fn delete(&self, key: &str) {
-        #[allow(irrefutable_let_patterns)]
-        if let Store::Keyring = self {
-            if let Ok(e) = Self::entry(key) {
-                let _ = e.delete_credential();
-            }
-        }
-    }
 }

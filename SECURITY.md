@@ -14,10 +14,17 @@ Design notes:
 - Tools that log in to ISDS are not annotated read-only, because a login can deliver documents (zákon č. 300/2008 Sb., § 17 odst. 3).
 - HTTP clients use `trust_env=False` (no proxy/CA/netrc from the environment), no redirects, TLS verification, bounded response size and strict base64.
 - Legacy environment passwords are accepted only with `ISDS_ALLOW_ENV_SECRETS=true` and are removed from the process environment at startup.
-- CI pins every action to a commit SHA, uses locked dependencies (`uv.lock`, `Cargo.lock`), runs `pip-audit`, and release binaries carry GitHub build-provenance attestations.
+- CI pins every action to a commit SHA, uses locked dependencies (`uv.lock`, `Cargo.lock`), runs `pip-audit`, checks each supported Rust build graph against OSV, and release binaries carry GitHub build-provenance attestations.
 
 Known limitation (trust boundary): a coding agent usually runs as the same OS user. A process that can execute arbitrary code as that user can read OS keychain items it was allowed to read, files in `~/.isds-mcp`, and could drive a terminal. The safeguards above stop misuse through MCP tools and prompt injection; they are not a sandbox. Prefer Mobilní klíč profiles (each login is confirmed on the phone), answer the macOS Keychain prompt with "Allow" rather than "Always Allow", and run untrusted agents in a sandbox without access to your home directory.
 
 ## Access levels
 
-Profiles may be limited to `send_sent` or `send_only`. The server enforces the limit per tool. Before the first ISDS call it also checks the account's privileges via `GetUserInfoFromLogin`, which does not cause delivery. If a limited profile's account can read received messages, the server rejects it, because under Czech law (§ 17(3) Act 300/2008) any login by such an account serves pending documents.
+Profiles may be limited to `send_sent` or `send_only`. The server enforces the limit per tool. Before each operation on a limited profile it also checks the account's privileges via `GetUserInfoFromLogin`, which does not cause delivery. If a limited profile's account can read received messages, the server rejects it, because under Czech law (§ 17(3) Act 300/2008) any login by such an account serves pending documents.
+
+
+Changing or removing a saved profile invalidates its cached mobile session on the next operation. Limited profiles require unambiguous privilege data. For sent-only receipt access the authenticated mailbox must list the message as sent.
+
+A draft binds the sender mailbox ID and profile revision. Submission checks both again and revalidates the approval under the send lock. A durable pending journal entry blocks automatic retries after interruption. Check the sent folder before attempting to resolve an uncertain outcome. Legacy journals only support exact draft fingerprint matches.
+
+Use matching server and setup versions when updating profiles. Recreate drafts from older versions and keep the same secret store when rotating credentials. See the [upgrade instructions](README.md#aktualizace-z-verze-040-a-starších).

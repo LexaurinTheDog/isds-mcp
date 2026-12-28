@@ -1,5 +1,7 @@
-//! CI helper: `interop write <key> <value>` stores via the OS keyring exactly like isds-setup,
-//! `interop read <key>` prints it, `interop delete <key>` removes it.
+//! CI helper. Write and compare test values via stdin without printing stored credentials.
+use std::io::Read;
+use zeroize::Zeroizing;
+
 #[path = "../src/store.rs"]
 #[allow(dead_code)]
 mod store;
@@ -17,11 +19,18 @@ fn main() {
     #[cfg(not(unix))]
     let s = store::Store::Keyring;
     match a.first().map(String::as_str) {
-        Some("write") => s.set(&a[1], &a[2]).expect("write failed"),
-        Some("read") => println!("{}", s.get(&a[1]).unwrap_or_default()),
-        Some("delete") => s.delete(&a[1]),
+        Some("write" | "check") => {
+            let mut value = Zeroizing::new(String::new());
+            std::io::stdin().read_to_string(&mut value).expect("stdin");
+            if a[0] == "write" {
+                s.set(&a[1], &value).expect("write failed");
+            } else if !s.check(&a[1], &value) {
+                std::process::exit(1);
+            }
+        }
+        Some("delete") => s.remove(&a[1]).expect("delete failed"),
         _ => {
-            eprintln!("usage: interop write|read|delete <key> [value]");
+            eprintln!("usage: interop write|check|delete <key>");
             std::process::exit(2)
         }
     }

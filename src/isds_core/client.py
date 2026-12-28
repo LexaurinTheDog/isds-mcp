@@ -40,7 +40,8 @@ DM_ID_RE = re.compile(r"^[0-9]{1,20}$")
 # OVM recipients up to 50 MB (verify the current limit in the Provozní řád).
 DEFAULT_MAX_MESSAGE_BYTES = 20 * 1024 * 1024
 MAX_RESPONSE_BYTES = 80 * 1024 * 1024  # base64 of the largest message + envelope
-_XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
+# XML 1.0 permits only tab, line feed and carriage return among the C0 controls.
+_XML_ILLEGAL = re.compile("[" + "".join(chr(i) for i in range(32) if i not in (9, 10, 13)) + "]")
 
 
 def _b64(text: str | None) -> bytes:
@@ -200,6 +201,13 @@ class IsdsClient:
     def _call_checked(self, service: str, operation: str, body_xml: str = "", ok_codes: tuple[str, ...] = ("0000",)):
         body = self._call(service, operation, body_xml)
         code = body.findtext(f".//{_q('dmStatusCode')}") or body.findtext(f".//{_q('dbStatusCode')}")
+        if operation == "CreateMessage":
+            # Only an unambiguous rejection can make it safe to retry.
+            statuses = body.findall(f".//{_q('dmStatusCode')}")
+            if (len(statuses) != 1 or len(statuses[0]) or body.find(f".//{_q('dbStatusCode')}") is not None
+                    or not re.fullmatch(r"[0-9]{4}", code or "")
+                    or (code != "0000" and body.find(f".//{_q('dmID')}") is not None)):
+                raise IsdsHttpError(200, "CreateMessage: nejednoznačný výsledek, zkontrolujte odeslané zprávy")
         msg = body.findtext(f".//{_q('dmStatusMessage')}") or body.findtext(f".//{_q('dbStatusMessage')}")
         if code and code not in ok_codes:
             if code == "0001" or "authentic" in (msg or "").lower():
@@ -245,13 +253,16 @@ class IsdsClient:
         Per the ISDS WS documentation, access-data services such as this one do not cause delivery.
         """
         body, _ = self._call_checked("access", "GetUserInfoFromLogin", "<v20:dbDummy/>")
-        info = body.find(f".//{_q('dbUserInfo')}")
-        raw = _text(info, "userPrivils") if info is not None else None
-        try:
-            privils = int(raw or 0)
-        except ValueError:
-            privils = 0
-        return UserInfo(user_type=_text(info, "userType") if info is not None else None, privileges=privils)
+        users = body.findall(f".//{_q('dbUserInfo')}")
+        if len(users) != 1:
+            raise IsdsAuthError("ISDS nevrátil jednoznačné údaje o přihlášeném uživateli.")
+        info = users[0]
+        fields = info.findall(_q("userPrivils"))
+        raw = _text(info, "userPrivils")
+        if (len(fields) + int("userPrivils" in info.attrib) != 1 or any(len(f) for f in fields)
+                or not raw or not re.fullmatch(r"[0-9]{1,10}", raw) or int(raw) > 0xFFFFFFFF):
+            raise IsdsAuthError("ISDS nevrátil platná oprávnění přihlášeného uživatele.")
+        return UserInfo(user_type=_text(info, "userType"), privileges=int(raw))
 
     def list_messages(self, direction: str = "received", from_time: str | None = None, to_time: str | None = None,
                       limit: int = 20, offset: int = 1, status_filter: int = -1) -> list[MessageSummary]:
@@ -397,10 +408,11 @@ class IsdsClient:
 
     def send_message(self, msg: OutgoingMessage) -> str:
         """CreateMessage. Returns the new dmID. This is an irreversible legal act."""
-        body, _ = self._call_checked("operations", "CreateMessage", self.build_create_message_xml(msg))
-        dm_id = body.findtext(f".//{_q('dmID')}")
-        if not dm_id:
-            raise IsdsStatusError("PARSE", "ISDS nevrátil dmID", "CreateMessage")
+        body, code = self._call_checked("operations", "CreateMessage", self.build_create_message_xml(msg))
+        ids = body.findall(f".//{_q('dmID')}")
+        dm_id = (ids[0].text or "").strip() if len(ids) == 1 and not len(ids[0]) else ""
+        if code != "0000" or not DM_ID_RE.fullmatch(dm_id):
+            raise IsdsHttpError(200, "CreateMessage: neúplné potvrzení odeslání, zkontrolujte odeslané zprávy")
         return dm_id
 
 
