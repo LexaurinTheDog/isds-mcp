@@ -83,3 +83,17 @@ def test_incomplete_send_confirmation_is_uncertain(confirmation):
         client(lambda r: httpx.Response(200, text=soap(confirmation))).send_message(msg)
     good = soap(OK + "<p:dmID>42</p:dmID>")
     assert client(lambda r: httpx.Response(200, text=good)).send_message(msg) == "42"
+
+
+def test_zfo_content_chunked_and_definite():
+    from isds_core.client import _PKCS7_DATA, zfo_content
+    payload = b"<a>" + b"x" * 2500 + b"</a>"
+    chunks = b"".join(b"\x04\x82" + len(payload[i:i + 1000]).to_bytes(2, "big") + payload[i:i + 1000]
+                      for i in range(0, len(payload), 1000))
+    ber = b"\x30\x80" + _PKCS7_DATA + b"\xa0\x80\x24\x80" + chunks + b"\x00\x00\x00\x00"
+    assert zfo_content(ber) == payload
+    der = b"\x30\x10" + _PKCS7_DATA + b"\xa0\x05\x04\x03abc"
+    assert zfo_content(der) == b"abc"
+    import pytest
+    with pytest.raises(ValueError):
+        zfo_content(b"\x30\x80" + _PKCS7_DATA + b"\xa0\x80\x24\x80\x04\x82\xff\xffzz")

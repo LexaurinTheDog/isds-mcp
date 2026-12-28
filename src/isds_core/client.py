@@ -44,6 +44,48 @@ MAX_RESPONSE_BYTES = 80 * 1024 * 1024  # base64 of the largest message + envelop
 _XML_ILLEGAL = re.compile("[" + "".join(chr(i) for i in range(32) if i not in (9, 10, 13)) + "]")
 
 
+_PKCS7_DATA = bytes.fromhex("06092a864886f70d010701")
+
+
+def _der_len(buf: bytes, i: int) -> tuple[int | None, int]:
+    first = buf[i]
+    if first < 0x80:
+        return first, i + 1
+    if first == 0x80:
+        return None, i + 1  # indefinite length
+    n = first & 0x7F
+    if n > 4 or i + 1 + n > len(buf):
+        raise ValueError("neplatná délka ASN.1")
+    return int.from_bytes(buf[i + 1:i + 1 + n], "big"), i + 1 + n
+
+
+def zfo_content(zfo: bytes, limit: int = 64 * 1024 * 1024) -> bytes:
+    """Return the signed XML inside an ISDS ZFO (CMS SignedData, BER, possibly chunked OCTET STRING)."""
+    pos = zfo.find(_PKCS7_DATA)
+    if pos < 0:
+        raise ValueError("ZFO neobsahuje data zprávy")
+    i = pos + len(_PKCS7_DATA)
+    if zfo[i] != 0xA0:
+        raise ValueError("ZFO: chybí eContent")
+    _, i = _der_len(zfo, i + 1)
+    tag = zfo[i]
+    length, i = _der_len(zfo, i + 1)
+    if tag == 0x04 and length is not None:
+        return zfo[i:i + length]
+    if tag != 0x24 or length is not None:
+        raise ValueError("ZFO: nepodporované kódování obsahu")
+    out = bytearray()
+    while i + 1 < len(zfo) and zfo[i:i + 2] != b"\x00\x00":
+        if zfo[i] != 0x04:
+            raise ValueError("ZFO: neočekávaný prvek obsahu")
+        n, i = _der_len(zfo, i + 1)
+        if n is None or i + n > len(zfo) or len(out) + n > limit:
+            raise ValueError("ZFO: poškozený obsah")
+        out += zfo[i:i + n]
+        i += n
+    return bytes(out)
+
+
 def _b64(text: str | None) -> bytes:
     return base64.b64decode((text or "").replace("\n", "").replace("\r", "").replace(" ", ""), validate=True)
 
@@ -280,10 +322,23 @@ class IsdsClient:
         return [self._summary(rec) for rec in body.iter(_q("dmRecord"))]
 
     def download_message(self, dm_id: str, sent: bool = False) -> Message:
-        """MessageDownload / SentMessageDownload. NOTE: for received messages this may mark it as delivered."""
+        """MessageDownload, or for sent messages the signed ZFO (ISDS has no unsigned SentMessageDownload).
+
+        NOTE: for received messages this may mark it as delivered.
+        """
         dm_id = validate_dm_id(dm_id)
-        op = "SentMessageDownload" if sent else "MessageDownload"
-        body, _ = self._call_checked("operations", op, _el("dmID", dm_id))
+        if sent:
+            op = "SignedSentMessageDownload"
+            try:
+                xml = zfo_content(self.signed_message(dm_id, sent=True))
+                # sent-message ZFOs wrap the v20 elements in the .../v20/SentMessage namespace
+                xml = xml.replace(f"{NS}/SentMessage".encode(), NS.encode())
+                body = ET.fromstring(xml, forbid_dtd=True)
+            except (ValueError, ET.ParseError) as e:
+                raise IsdsStatusError("PARSE", f"nelze přečíst ZFO odeslané zprávy: {e}", op) from e
+        else:
+            op = "MessageDownload"
+            body, _ = self._call_checked("operations", op, _el("dmID", dm_id))
         returned = body.find(f".//{_q('dmReturnedMessage')}")
         if returned is None:
             raise IsdsStatusError("PARSE", "odpověď neobsahuje dmReturnedMessage", op)
