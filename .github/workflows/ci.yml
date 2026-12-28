@@ -17,6 +17,8 @@ jobs:
       - run: uv sync --locked --extra dev -p ${{ matrix.python }}
       - run: uv run --no-sync ruff check src tests
       - run: uv run --no-sync pytest -q
-      - run: uvx pip-audit@2 --strict -r <(uv export --locked --no-hashes --no-emit-project --extra dev)
+      - run: |
+          uv export --locked --no-emit-project --extra dev -o requirements-audit.txt
+          uvx pip-audit==2.10.1 --strict --disable-pip -r requirements-audit.txt
         if: runner.os == 'Linux'
         shell: bash
