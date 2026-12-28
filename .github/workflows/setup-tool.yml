@@ -44,6 +44,7 @@ jobs:
         with:
           name: isds-setup-${{ matrix.target }}
           path: setup-tool/target/${{ matrix.target }}/release/${{ matrix.exe }}
+          if-no-files-found: error
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with: { enable-cache: false }
       - name: Check compiled Rust dependencies against OSV
@@ -72,11 +73,10 @@ jobs:
         with: { path: dist }
       - run: |
           cd dist
-          for d in isds-setup-*; do
-            t=${d#isds-setup-}
-            if [ -f "$d/isds-setup.exe" ]; then (cd "$d" && zip -q "../isds-setup-$t.zip" isds-setup.exe)
-            else (cd "$d" && chmod +x isds-setup && tar czf "../isds-setup-$t.tar.gz" isds-setup); fi
+          for t in x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin; do
+            (cd "isds-setup-$t" && chmod +x isds-setup && tar czf "../isds-setup-$t.tar.gz" isds-setup)
           done
+          (cd isds-setup-x86_64-pc-windows-msvc && zip -q ../isds-setup-x86_64-pc-windows-msvc.zip isds-setup.exe)
           sha256sum isds-setup-*.zip isds-setup-*.tar.gz > SHA256SUMS
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:

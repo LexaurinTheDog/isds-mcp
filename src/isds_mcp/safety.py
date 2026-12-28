@@ -45,7 +45,8 @@ def _restrict_windows_acl(path: Path) -> None:
     flags = win32con.OBJECT_INHERIT_ACE | win32con.CONTAINER_INHERIT_ACE
     mask = ntsecuritycon.FILE_ALL_ACCESS
     info = security.DACL_SECURITY_INFORMATION
-    protected = 0x80000000  # PROTECTED_DACL_SECURITY_INFORMATION
+    # pywin32 parses SECURITY_INFORMATION as a signed 32-bit C long.
+    protected = -0x80000000  # PROTECTED_DACL_SECURITY_INFORMATION
     try:
         token = security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
         try:

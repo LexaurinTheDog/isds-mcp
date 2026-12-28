@@ -147,6 +147,9 @@ def test_acl_failure_is_fatal_and_never_cached(monkeypatch, tmp_path):
         with pytest.raises(PermissionError):
             safety._restrict_windows_acl(tmp_path)
     assert security.SetNamedSecurityInfo.call_count == 2
+    flags = security.SetNamedSecurityInfo.call_args.args[2]
+    assert -(2**31) <= flags < 2**31
+    assert flags & 0xFFFFFFFF == 0x80000004
 
 
 def test_marker_failure_leaves_no_unmarked_download(monkeypatch, tmp_path):
