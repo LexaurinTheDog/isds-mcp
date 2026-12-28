@@ -87,12 +87,15 @@ Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```toml
 [mcp_servers.isds]
 command = "uvx"
-args = ["isds-mcp"]
+args = ["isds-mcp@0.3.0"]
 ```
 
-#### Cursor, Claude Desktop, Gemini CLI, VS Code
+#### Claude Desktop
+Podrobný ověřený návod: [docs/claude-desktop.md](docs/claude-desktop.md). Na macOS je v `command` nutná úplná cesta k `uvx` (zjistíte ji `which uvx`), protože Claude Desktop nevidí `~/.local/bin`.
+
+#### Cursor, Gemini CLI, VS Code
 ```json
-{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp"] } } }
+{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.3.0"] } } }
 ```
 
 ## Přihlášení
