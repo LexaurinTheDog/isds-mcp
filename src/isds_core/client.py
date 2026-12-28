@@ -44,6 +44,48 @@ MAX_RESPONSE_BYTES = 80 * 1024 * 1024  # base64 of the largest message + envelop
 _XML_ILLEGAL = re.compile("[" + "".join(chr(i) for i in range(32) if i not in (9, 10, 13)) + "]")
 
 
+_PKCS7_DATA = bytes.fromhex("06092a864886f70d010701")
+
+
+def _der_len(buf: bytes, i: int) -> tuple[int | None, int]:
+    first = buf[i]
+    if first < 0x80:
+        return first, i + 1
+    if first == 0x80:
+        return None, i + 1  # indefinite length
+    n = first & 0x7F
+    if n > 4 or i + 1 + n > len(buf):
+        raise ValueError("neplatná délka ASN.1")
+    return int.from_bytes(buf[i + 1:i + 1 + n], "big"), i + 1 + n
+
+
+def zfo_content(zfo: bytes, limit: int = 64 * 1024 * 1024) -> bytes:
+    """Return the signed XML inside an ISDS ZFO (CMS SignedData, BER, possibly chunked OCTET STRING)."""
+    pos = zfo.find(_PKCS7_DATA)
+    if pos < 0:
+        raise ValueError("ZFO neobsahuje data zprávy")
+    i = pos + len(_PKCS7_DATA)
+    if zfo[i] != 0xA0:
+        raise ValueError("ZFO: chybí eContent")
+    _, i = _der_len(zfo, i + 1)
+    tag = zfo[i]
+    length, i = _der_len(zfo, i + 1)
+    if tag == 0x04 and length is not None:
+        return zfo[i:i + length]
+    if tag != 0x24 or length is not None:
+        raise ValueError("ZFO: nepodporované kódování obsahu")
+    out = bytearray()
+    while i + 1 < len(zfo) and zfo[i:i + 2] != b"\x00\x00":
+        if zfo[i] != 0x04:
+            raise ValueError("ZFO: neočekávaný prvek obsahu")
+        n, i = _der_len(zfo, i + 1)
+        if n is None or i + n > len(zfo) or len(out) + n > limit:
+            raise ValueError("ZFO: poškozený obsah")
+        out += zfo[i:i + n]
+        i += n
+    return bytes(out)
+
+
 def _b64(text: str | None) -> bytes:
     return base64.b64decode((text or "").replace("\n", "").replace("\r", "").replace(" ", ""), validate=True)
 
@@ -63,8 +105,8 @@ class Environment(enum.StrEnum):
 
 
 SERVICE_PATHS = {
-    "operations": "/DS/dz",  # CreateMessage, MessageDownload, MessageEnvelopeDownload
-    "info": "/DS/dx",  # GetListOf*Messages, GetDeliveryInfo, MarkMessageAsDownloaded
+    "operations": "/DS/dz",  # CreateMessage, MessageDownload, Signed*Download
+    "info": "/DS/dx",  # GetListOf*Messages, MessageEnvelopeDownload, GetDeliveryInfo, MarkMessageAsDownloaded
     "search": "/DS/df",  # FindDataBox
     "access": "/DS/DsManage",  # GetOwnerInfoFromLogin
 }
@@ -280,10 +322,23 @@ class IsdsClient:
         return [self._summary(rec) for rec in body.iter(_q("dmRecord"))]
 
     def download_message(self, dm_id: str, sent: bool = False) -> Message:
-        """MessageDownload / SentMessageDownload. NOTE: for received messages this may mark it as delivered."""
+        """MessageDownload, or for sent messages the signed ZFO (ISDS has no unsigned SentMessageDownload).
+
+        NOTE: for received messages this may mark it as delivered.
+        """
         dm_id = validate_dm_id(dm_id)
-        op = "SentMessageDownload" if sent else "MessageDownload"
-        body, _ = self._call_checked("operations", op, _el("dmID", dm_id))
+        if sent:
+            op = "SignedSentMessageDownload"
+            try:
+                xml = zfo_content(self.signed_message(dm_id, sent=True))
+                # sent-message ZFOs wrap the v20 elements in the .../v20/SentMessage namespace
+                xml = xml.replace(f"{NS}/SentMessage".encode(), NS.encode())
+                body = ET.fromstring(xml, forbid_dtd=True)
+            except (ValueError, ET.ParseError) as e:
+                raise IsdsStatusError("PARSE", f"nelze přečíst ZFO odeslané zprávy: {e}", op) from e
+        else:
+            op = "MessageDownload"
+            body, _ = self._call_checked("operations", op, _el("dmID", dm_id))
         returned = body.find(f".//{_q('dmReturnedMessage')}")
         if returned is None:
             raise IsdsStatusError("PARSE", "odpověď neobsahuje dmReturnedMessage", op)
@@ -304,7 +359,7 @@ class IsdsClient:
     def message_envelope(self, dm_id: str) -> MessageSummary:
         """Envelope only (no attachments)."""
         dm_id = validate_dm_id(dm_id)
-        body, _ = self._call_checked("operations", "MessageEnvelopeDownload", _el("dmID", dm_id))
+        body, _ = self._call_checked("info", "MessageEnvelopeDownload", _el("dmID", dm_id))
         returned = body.find(f".//{_q('dmReturnedMessageEnvelope')}")
         return self._summary(returned if returned is not None else body)
 
@@ -314,6 +369,28 @@ class IsdsClient:
         op = "SignedSentMessageDownload" if sent else "SignedMessageDownload"
         body, _ = self._call_checked("operations", op, _el("dmID", dm_id))
         return _b64(body.findtext(f".//{_q('dmSignature')}"))
+
+    def credit_info(self, box_id: str) -> int | None:
+        """Current credit of the box in haléře (DataBoxCreditInfo). Needs no read rights."""
+        import datetime as _dt
+        today = _dt.date.today()
+        start = (today - _dt.timedelta(days=1)).isoformat()
+        today = today.isoformat()
+        body, _ = self._call_checked("search", "DataBoxCreditInfo", _el("dbID", box_id) + _el("ciFromDate", start)
+                                     + _el("ciTodate", today))
+        raw = body.findtext(f".//{_q('currentCredit')}")
+        return int(raw) if raw and raw.strip().lstrip("-").isdigit() else None
+
+    def pdz_info(self, box_id: str) -> list[dict]:
+        """Ways this box may pay for commercial messages (PDZInfo). Needs no read rights."""
+        body, _ = self._call_checked("search", "PDZInfo", _el("PDZSender", box_id))
+        fields = ("PDZType", "PDZRecip", "PDZPayer", "PDZExpire", "PDZCnt", "ODZIdent")
+        return [{k: _text(r, k) for k in fields if _text(r, k) is not None} for r in body.iter(_q("dbPDZRecord"))]
+
+    def password_expiry(self) -> str | None:
+        """Expiry of the account password (GetPasswordInfo); None if it does not expire."""
+        body, _ = self._call_checked("access", "GetPasswordInfo", "<v20:dbDummy/>")
+        return body.findtext(f".//{_q('pswExpDate')}") or None
 
     def delivery_info(self, dm_id: str) -> list[DeliveryEvent]:
         dm_id = validate_dm_id(dm_id)

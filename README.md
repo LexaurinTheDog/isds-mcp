@@ -76,7 +76,7 @@ Další příkazy: `isds-mcp profiles`, `isds-mcp login <profil>` (test přihlá
 
 #### Claude Code
 ```bash
-claude mcp add isds -- uvx isds-mcp@0.4.0
+claude mcp add isds -- uvx isds-mcp@0.4.1
 ```
 Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```
@@ -87,7 +87,7 @@ Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```toml
 [mcp_servers.isds]
 command = "uvx"
-args = ["isds-mcp@0.4.0"]
+args = ["isds-mcp@0.4.1"]
 ```
 
 #### Claude Desktop
@@ -95,7 +95,7 @@ Podrobný ověřený návod: [docs/claude-desktop.md](docs/claude-desktop.md). N
 
 #### Cursor, Gemini CLI, VS Code
 ```json
-{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.4.0"] } } }
+{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.4.1"] } } }
 ```
 
 ## Přihlášení
@@ -133,7 +133,26 @@ Server omezení vynucuje u každého nástroje. Navíc u profilů `send_sent` a 
 
 U Mobilního klíče lze oprávnění zjistit až po přihlášení. Pokud účet právo čtení má, přihlášení už mohlo doručit.
 
-Jak připravit účet jen pro odesílání: oprávněná osoba nebo administrátor schránky v portálu ISDS (Nastavení › Uživatelé) založí pověřenou osobu s právy „Posílat zprávy a číst odeslané“ a „Vyhledávat schránky“, u `send_sent` i „Zobrazovat seznamy a doručenky“. Nesmí mít „Číst všechny zprávy“ ani „Číst zprávy kromě do vlastních rukou“. `isds-mcp login <profil>` vypíše oprávnění účtu.
+### Co umí pověřená osoba bez práva čtení
+
+Ověřeno 28. 12. 2026 na ostré schránce s pověřenou osobou s právy „Posílat zprávy a číst odeslané“, „Zobrazovat seznamy a doručenky“ a „Vyhledávat schránky“ (userPrivils 28):
+
+| Operace ISDS | Výsledek | Nástroj isds-mcp |
+|---|---|---|
+| GetOwnerInfoFromLogin, GetUserInfoFromLogin, GetPasswordInfo | povoleno | `isds_get_box_info`, `isds_get_sending_options` |
+| FindDataBox, CheckDataBox, ISDSSearch2 | povoleno | `isds_find_databox` |
+| FindPersonalDataBox, GetDataBoxActivityStatus | odmítnuto (1004) | – |
+| CreateMessage | povoleno | `isds_send_message`, `isds_send_batch` |
+| DataBoxCreditInfo, PDZInfo | povoleno | `isds_get_sending_options` |
+| GetListOfSentMessages, GetMessageStateChanges | povoleno | `isds_list_messages` (sent) |
+| SignedSentMessageDownload | povoleno | `isds_download_message` (sent) |
+| GetDeliveryInfo, GetSignedDeliveryInfo, GetMessageAuthor | povoleno | `isds_get_delivery_info` |
+| MessageEnvelopeDownload, MessageDownload | odmítnuto (1207 „Nemáte oprávnění číst žádné datové zprávy“) | – |
+| GetListOfReceivedMessages | povoleno, vrací obálky přijatých zpráv | serverem blokováno u `send_sent` a `send_only` |
+
+Právo „Zobrazovat seznamy a doručenky“ tedy v ISDS zpřístupní i seznam přijatých zpráv (odesílatel, věc). Zprávu tím neotevře ani nedoručí, ale pro úroveň `send_only` je lepší ho pověřené osobě nedávat.
+
+Jak připravit účet jen pro odesílání: oprávněná osoba nebo administrátor schránky v portálu ISDS (Nastavení › Uživatelé) založí pověřenou osobu s právy „Posílat zprávy a číst odeslané“ a „Vyhledávat schránky“, u `send_sent` i „Zobrazovat seznamy a doručenky“ (u `send_only` ho nedávejte, zpřístupňuje i seznam přijatých zpráv). Nesmí mít „Číst všechny zprávy“ ani „Číst zprávy kromě do vlastních rukou“. `isds-mcp login <profil>` vypíše oprávnění účtu.
 
 ## Uložení přihlašovacích údajů
 
@@ -182,9 +201,9 @@ with IsdsClient("uzivatel", "heslo", "test") as c:
         print(m.dm_id, m.sender, m.subject, m.status_text)
 ```
 
-## Aktualizace z verze 0.4.0 a starších
+## Aktualizace z verze 0.4.1 a starších
 
-Při práci se zdrojovým kódem používejte server, příkazovou řádku a průvodce ze stejné revize. Ukázky s verzí 0.4.0 výše spouštějí vydanou verzi bez těchto změn. Před úpravou profilů ukončete starší servery. Původní profily lze načíst. Po novém uložení profilu už starší server nenajde jeho přihlašovací údaje. Při změně či odstranění profilu použijte stejné úložiště jako při jeho vytvoření. Změna úložiště nesmaže údaje z původního úložiště.
+Při práci se zdrojovým kódem používejte server, příkazovou řádku a průvodce ze stejné revize. Ukázky s verzí 0.4.1 výše spouštějí vydanou verzi bez těchto změn. Před úpravou profilů ukončete starší servery. Původní profily lze načíst. Po novém uložení profilu už starší server nenajde jeho přihlašovací údaje. Při změně či odstranění profilu použijte stejné úložiště jako při jeho vytvoření. Změna úložiště nesmaže údaje z původního úložiště.
 
 Staré koncepty připravte a schvalte znovu. U smíšené dávky se v dialogu zobrazí všechny zprávy včetně dříve schválených. Složky v `ISDS_FILE_ROOTS` musí při spuštění existovat. Používejte skutečné cesty bez odkazů, na Windows místní disk. Soubory s více pevnými odkazy nelze přikládat.
 
