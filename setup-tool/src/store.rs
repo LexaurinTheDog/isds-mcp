@@ -1,10 +1,14 @@
 //! Secret store shared by the isds-setup wizard and the interop test.
 //! Layout matches src/isds_mcp/secrets.py: service "isds-mcp:<key>", account "isds-mcp".
 
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::io::Write;
+#[cfg(unix)]
 use std::path::PathBuf;
 
+#[cfg(unix)]
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
 
@@ -124,6 +128,7 @@ impl Store {
     }
 
     pub fn delete(&self, key: &str) {
+        #[allow(irrefutable_let_patterns)]
         if let Store::Keyring = self {
             if let Ok(e) = Self::entry(key) {
                 let _ = e.delete_credential();
