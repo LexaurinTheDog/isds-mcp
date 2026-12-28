@@ -377,6 +377,7 @@ dependencies = [
     { name = "httpx" },
     { name = "keyring" },
     { name = "mcp" },
+    { name = "pywin32", marker = "sys_platform == 'win32'" },
 ]
 
 [package.optional-dependencies]
@@ -392,6 +393,7 @@ requires-dist = [
     { name = "keyring", specifier = ">=25" },
     { name = "mcp", specifier = ">=2.4.1,<2.5" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
+    { name = "pywin32", marker = "sys_platform == 'win32'", specifier = ">=306" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8" },
 ]
 provides-extras = ["dev"]

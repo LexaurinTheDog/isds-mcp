@@ -17,6 +17,7 @@ dependencies = [
   "defusedxml>=0.7.1",
   "mcp>=2.4.1,<2.5",  # approval relies on Resolve/elicitation semantics; bump deliberately
   "keyring>=25",
+  "pywin32>=306; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

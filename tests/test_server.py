@@ -5,6 +5,8 @@ import os
 
 import pytest
 
+from isds_core import IsdsHttpError, IsdsStatusError
+
 
 @pytest.fixture
 def srv(tmp_path, monkeypatch):
@@ -16,8 +18,10 @@ def srv(tmp_path, monkeypatch):
     (tmp_path / "files").mkdir()
     (tmp_path / "files" / "podani.pdf").write_bytes(b"%PDF-1.7 test")
     import isds_mcp.server as s
+    from isds_core import BoxInfo
     s = importlib.reload(s)
     monkeypatch.setattr(s.IsdsClient, "find_databox", lambda self, **k: [])
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="own1234"))
     return s, tmp_path
 
 
@@ -48,7 +52,7 @@ def test_all_tools_annotated():
     # every tool that logs in to ISDS may deliver documents, so none of them is advertised as read-only
     for n in ("isds_list_messages", "isds_get_box_info", "isds_get_delivery_info", "isds_find_databox"):
         assert names[n].read_only_hint is False
-    assert names["isds_list_profiles"].read_only_hint is True
+    assert names["isds_list_profiles"].read_only_hint is False  # refresh can revoke an obsolete session
     props = {t.name: set(t.input_schema.get("properties", {})) for t in tools}
     assert "confirmation_code" not in props["isds_send_message"]
 
@@ -152,6 +156,101 @@ def test_changed_file_blocks_send(srv, monkeypatch):
     assert "změnil" in send(s, d["draft_id"])["message"]
 
 
+def test_approval_is_bound_to_sender_mailbox(srv, monkeypatch):
+    from isds_core import BoxInfo
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true")
+    calls = []
+    monkeypatch.setattr(s.IsdsClient, "send_message", lambda self, msg: calls.append(msg) or "999")
+    d = prepare(s, tmp)
+    grant = approve(s, d["draft_id"])
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="new1234"))
+    assert send(s, d["draft_id"])["status"] == "error"
+    assert not calls
+    assert "own1234" in s.describe_draft(grant)
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+def test_retry_key_is_independent_of_path_and_directory_answer(srv, monkeypatch, timeout):
+    from isds_core import BoxInfo
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true")
+    calls = []
+
+    def submit(self, msg):
+        calls.append(msg)
+        if timeout:
+            raise IsdsHttpError(0, "timeout")
+        return "123"
+
+    monkeypatch.setattr(s.IsdsClient, "send_message", submit)
+    first = prepare(s, tmp)
+    approve(s, first["draft_id"])
+    assert send(s, first["draft_id"])["status"] == ("error" if timeout else "ok")
+    moved = tmp / "files" / "copy" / "podani.pdf"
+    moved.parent.mkdir()
+    moved.write_bytes((tmp / "files" / "podani.pdf").read_bytes())
+    monkeypatch.setattr(s.IsdsClient, "find_databox", lambda self, **kw: [BoxInfo(box_id="abc1234", name="New")])
+    second = s.isds_prepare_message("abc1234", "Žaloba", [str(moved)])
+    approve(s, second["draft_id"])
+    result = send(s, second["draft_id"])
+    assert len(calls) == 1
+    if timeout:
+        assert result["error_type"] == "PermissionError"
+    else:
+        assert second["already_sent_dm_id"] == "123" and result["result"] == "duplicate"
+    different = prepare(s, tmp, "Different")
+    approve(s, different["draft_id"])
+    send(s, different["draft_id"])
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize("code", ["1219", "SOAP", "0"])
+def test_only_definitive_rejection_permits_reapproved_retry(srv, monkeypatch, code):
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true")
+    draft_id = prepare(s, tmp)["draft_id"]
+    approve(s, draft_id)
+
+    def reject(self, msg):
+        raise IsdsStatusError(code, "error", "CreateMessage")
+
+    monkeypatch.setattr(s.IsdsClient, "send_message", reject)
+    batch = asyncio.run(s.isds_send_batch([s.DraftRef(draft_id=draft_id)]))
+    assert batch["results"][0]["result"] == ("failed" if code == "1219" else "unknown")
+    monkeypatch.setattr(s.IsdsClient, "send_message", lambda self, msg: "222")
+    assert send(s, draft_id)["status"] == "error"
+    approve(s, draft_id)
+    assert send(s, draft_id)["status"] == ("ok" if code == "1219" else "error")
+
+
+def test_legacy_journal_protects_exact_match(srv, monkeypatch):
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true")
+    draft = s._load_draft(prepare(s, tmp)["draft_id"])
+    del draft["profile_revision"], draft["sender_box_id"]
+    row = {"result": "sent", "dm_id": "42", "fingerprint": s.safety.fingerprint(draft)}
+    s.safety.append_private(s._journal(), json.dumps(row) + "\n")
+    assert prepare(s, tmp)["already_sent_dm_id"] == "42"
+
+
+def test_interrupted_send_is_reconciled_before_retry(srv, monkeypatch):
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true")
+    draft_id = prepare(s, tmp)["draft_id"]
+    approve(s, draft_id)
+
+    def interrupt(self, msg):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(s.IsdsClient, "send_message", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        send(s, draft_id)
+    monkeypatch.setattr(s.IsdsClient, "send_message", lambda self, msg: "222")
+    approve(s, draft_id)
+    assert send(s, draft_id)["error_type"] == "PermissionError"
+
+
 def test_download_does_not_follow_symlink(srv, tmp_path):
     s, _ = srv
     victim = tmp_path / "victim.txt"; victim.write_text("orig")
@@ -193,7 +292,7 @@ def test_approval_expires_and_is_one_shot(srv, monkeypatch):
     monkeypatch.setattr(s.time, "time", real)
 
     def boom(self, m):
-        raise s.IsdsHttpError(0, "timeout")
+        raise IsdsHttpError(0, "timeout")
     monkeypatch.setattr(s.IsdsClient, "send_message", boom)
     approve(s, d["draft_id"])
     assert send(s, d["draft_id"])["error_type"] == "IsdsHttpError"
@@ -311,3 +410,22 @@ def test_send_only_refuses_account_with_read_rights(srv, monkeypatch):
     r = _call(s.isds_find_databox, box_id="abc1234")
     assert r["status"] == "error" and "§ 17" in json.dumps(r, ensure_ascii=False)
     assert not called
+
+
+def test_env_access_only_narrows_saved_profile(tmp_path, monkeypatch):
+    from isds_mcp import config
+    st = tmp_path / "st"
+    st.mkdir()
+    (st / "profiles.json").write_text(json.dumps({"default": "a", "profiles": {
+        "a": {"method": "password", "environment": "test", "access": "send_sent"}}}))
+    monkeypatch.setenv("ISDS_STATE_DIR", str(st))
+    monkeypatch.setenv("ISDS_A_ACCESS", "send_only")
+    settings = config.Settings.from_env()
+    assert settings.profile("a").access == "send_only"
+    assert settings.refresh_profiles().profile("a").access == "send_only"
+    monkeypatch.setenv("ISDS_A_ACCESS", "full")
+    assert config.Settings.from_env().profile("a").access == "send_sent"
+    assert settings.refresh_profiles().profile("a").access == "send_sent"
+    monkeypatch.setenv("ISDS_A_ACCESS", "typo")
+    with pytest.raises(RuntimeError):
+        settings.refresh_profiles()

@@ -8,6 +8,7 @@ repository = "https://github.com/LexaurinTheDog/isds-mcp"
 authors = ["Vojtěch Říha"]
 
 [dependencies]
+getrandom = "0.2"
 rpassword = "7"
 serde_json = "1"
 zeroize = "1"

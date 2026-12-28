@@ -25,7 +25,7 @@ _BINARY = getattr(os, "O_BINARY", 0)
 def private_dir(path: Path) -> Path:
     """Create *path* (and parents) and make it 0700 on POSIX. Refuses symlinks."""
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+    if path.is_symlink() or getattr(path.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise PermissionError(f"{path} je symbolický odkaz, odmítám ho použít.")
     if os.name != "nt":
         os.chmod(path, 0o700)
@@ -34,34 +34,42 @@ def private_dir(path: Path) -> Path:
     return path
 
 
-_acl_done: set[str] = set()
-
-
 def _restrict_windows_acl(path: Path) -> None:
-    """Windows has no chmod: drop inherited ACEs and grant only the current user (best effort)."""
-    key = str(path).lower()
-    if key in _acl_done:
-        return
-    _acl_done.add(key)
-    import subprocess
+    """Replace inherited and explicit grants with a protected, inheritable user-only ACL."""
+    import ntsecuritycon
+    import pywintypes
+    import win32api
+    import win32con
+    import win32security as security
 
-    user = os.environ.get("USERNAME")
-    if not user:
-        return
-    sysroot = os.environ.get("SystemRoot", r"C:\Windows")
-    icacls = os.path.join(sysroot, "System32", "icacls.exe")  # absolute path: no PATH/CWD lookup
+    flags = win32con.OBJECT_INHERIT_ACE | win32con.CONTAINER_INHERIT_ACE
+    mask = ntsecuritycon.FILE_ALL_ACCESS
+    info = security.DACL_SECURITY_INFORMATION
+    # pywin32 parses SECURITY_INFORMATION as a signed 32-bit C long.
+    protected = -0x80000000  # PROTECTED_DACL_SECURITY_INFORMATION
     try:
-        subprocess.run([icacls, str(path), "/inheritance:r", "/grant:r", f"{user}:(OI)(CI)F"],
-                       check=False, capture_output=True, timeout=15)
-    except (OSError, subprocess.SubprocessError):
-        pass
+        token = security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
+        try:
+            sid = security.GetTokenInformation(token, security.TokenUser)[0]
+        finally:
+            token.Close()
+        acl = security.ACL()
+        acl.AddAccessAllowedAceEx(security.ACL_REVISION, flags, mask, sid)
+        security.SetNamedSecurityInfo(str(path), security.SE_FILE_OBJECT, info | protected, None, None, acl, None)
+        descriptor = security.GetNamedSecurityInfo(str(path), security.SE_FILE_OBJECT, info)
+        actual = descriptor.GetSecurityDescriptorDacl()
+        if (not descriptor.GetSecurityDescriptorControl()[0] & 0x1000 or actual is None or
+                actual.GetAceCount() != 1 or actual.GetAce(0) != acl.GetAce(0)):
+            raise PermissionError(f"Složka {path} nemá soukromá oprávnění.")
+    except pywintypes.error as e:
+        raise PermissionError(f"Nelze zabezpečit oprávnění složky {path}.") from e
 
 
 def mark_downloaded(path: Path, source: str = "isds-mcp") -> None:
     """Mark-of-the-Web / quarantine so Office macro blocking, SmartScreen and Gatekeeper apply."""
     try:
         if os.name == "nt":
-            with open(f"{path}:Zone.Identifier", "w", encoding="ascii") as f:
+            with open(f"{path}:Zone.Identifier", "w", encoding="ascii", newline="") as f:
                 f.write("[ZoneTransfer]\r\nZoneId=3\r\n")
         elif sys.platform == "darwin":
             import ctypes
@@ -69,9 +77,30 @@ def mark_downloaded(path: Path, source: str = "isds-mcp") -> None:
 
             libc = ctypes.CDLL("libSystem.dylib", use_errno=True)
             val = f"0081;{int(_t.time()):x};{source};".encode()
-            libc.setxattr(str(path).encode(), b"com.apple.quarantine", val, len(val), 0, 0)
-    except Exception:  # noqa: BLE001 - best effort, never block saving
-        pass
+            if libc.setxattr(os.fsencode(path), b"com.apple.quarantine", val, len(val), 0, 0) != 0:
+                raise OSError(ctypes.get_errno(), "setxattr")
+    except OSError as e:
+        raise PermissionError(f"Soubor {path.name} nelze označit jako stažený z internetu.") from e
+
+
+def create_download(path: Path, data: bytes) -> None:
+    """Reserve a new file and apply the platform's download marker before exposing its contents."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _NOFOLLOW | _BINARY, 0o600)
+    created = None
+    try:
+        with os.fdopen(fd, "wb") as f:
+            created = os.fstat(fd)
+            mark_downloaded(path)
+            if not os.path.samestat(created, os.stat(path, follow_symlinks=False)):
+                raise PermissionError(f"{path} se během ukládání změnil.")
+            f.write(data)
+    except BaseException:
+        try:
+            if created is not None and os.path.samestat(created, os.stat(path, follow_symlinks=False)):
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        raise
 
 
 def write_private(path: Path, data: bytes) -> None:
@@ -100,6 +129,14 @@ def append_private(path: Path, line: str) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _NOFOLLOW | _BINARY, 0o600)
     with os.fdopen(fd, "ab") as f:
         f.write(line.encode("utf-8"))
+        f.flush()
+        os.fsync(f.fileno())
+    if os.name == "posix":
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | _NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
 
 
 def create_exclusive(path: Path, data: bytes) -> None:

@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from isds_core import Attachment, IsdsAuthError, IsdsClient, IsdsHttpError, IsdsStatusError, OutgoingMessage
-from isds_core.client import NS
+from isds_core.client import NS, quoteattr
 
 
 def soap(inner):
@@ -52,6 +52,10 @@ def test_create_message_xml_escapes_and_orders():
     assert "A &amp; &lt;B&gt;" in xml and 'dmFileDescr="n&quot;a.pdf"' in xml
     assert xml.index("dbIDRecipient") < xml.index("dmToHands") < xml.index("dmAnnotation")
 
+def test_xml_control_characters():
+    assert quoteattr("".join(map(chr, range(32))) + " Ž") == '"\t\n\r Ž"'
+
+
 def test_find_escapes_input_and_validates():
     body = {}
     def h(req):
@@ -66,3 +70,16 @@ def test_rejects_xxe():
     evil = '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>'
     with pytest.raises(IsdsHttpError):
         client(lambda r: httpx.Response(200, text=evil)).delivery_info("1")
+
+
+@pytest.mark.parametrize("confirmation", [
+    OK, OK + "<p:dmID>invalid</p:dmID>", "<p:dmID>42</p:dmID>", OK + "<p:dmID>42</p:dmID>" * 2,
+    OK.replace("0000", "0"), OK.replace("0000", "1219") + "<p:dmID>42</p:dmID>",
+    OK + OK.replace("0000", "1219") + "<p:dmID>42</p:dmID>",
+])
+def test_incomplete_send_confirmation_is_uncertain(confirmation):
+    msg = OutgoingMessage(recipient_box_id="abc1234", subject="A", attachments=[Attachment(filename="a")])
+    with pytest.raises(IsdsHttpError):
+        client(lambda r: httpx.Response(200, text=soap(confirmation))).send_message(msg)
+    good = soap(OK + "<p:dmID>42</p:dmID>")
+    assert client(lambda r: httpx.Response(200, text=good)).send_message(msg) == "42"

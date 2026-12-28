@@ -1,10 +1,10 @@
 name: isds-setup (Rust)
 on:
   push:
-    paths: ["setup-tool/**", "src/isds_mcp/secrets.py", ".github/workflows/setup-tool.yml"]
+    branches: [main]
+    tags: ["v*"]
+    paths: ["setup-tool/**", "src/isds_mcp/secrets.py", ".github/scripts/**", ".github/workflows/setup-tool.yml"]
   pull_request:
-  release:
-    types: [published]
   workflow_dispatch:
 permissions: {}
 jobs:
@@ -25,7 +25,10 @@ jobs:
         working-directory: setup-tool
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - name: Verify release tag and source
+        if: startsWith(github.ref, 'refs/tags/v') && runner.os == 'Linux'
+        run: python3 ../.github/scripts/verify_release.py
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # master
         with:
           toolchain: "1.101.0"
@@ -41,9 +44,11 @@ jobs:
         with:
           name: isds-setup-${{ matrix.target }}
           path: setup-tool/target/${{ matrix.target }}/release/${{ matrix.exe }}
+          if-no-files-found: error
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with: { enable-cache: false }
-        if: matrix.target != 'x86_64-apple-darwin'
+      - name: Check compiled Rust dependencies against OSV
+        run: uv run --no-project -p 3.12 ../.github/scripts/audit_rust.py ${{ matrix.target }}
       - name: Interop Rust <-> Python (Windows)
         if: runner.os == 'Windows'
         shell: bash
@@ -56,7 +61,7 @@ jobs:
             echo -n ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null
             uv run --locked --project .. -p 3.12 python interop_check.py target/${{ matrix.target }}/release/examples/interop'
   release:
-    if: github.event_name == 'release'
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -68,17 +73,18 @@ jobs:
         with: { path: dist }
       - run: |
           cd dist
-          for d in isds-setup-*; do
-            t=${d#isds-setup-}
-            if [ -f "$d/isds-setup.exe" ]; then (cd "$d" && zip -q "../isds-setup-$t.zip" isds-setup.exe)
-            else (cd "$d" && chmod +x isds-setup && tar czf "../isds-setup-$t.tar.gz" isds-setup); fi
+          for t in x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin; do
+            (cd "isds-setup-$t" && chmod +x isds-setup && tar czf "../isds-setup-$t.tar.gz" isds-setup)
           done
+          (cd isds-setup-x86_64-pc-windows-msvc && zip -q ../isds-setup-x86_64-pc-windows-msvc.zip isds-setup.exe)
           sha256sum isds-setup-*.zip isds-setup-*.tar.gz > SHA256SUMS
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: "dist/isds-setup-*.zip, dist/isds-setup-*.tar.gz"
       - env:
           GH_TOKEN: ${{ github.token }}
-          TAG_NAME: ${{ github.event.release.tag_name }}
+          TAG_NAME: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
-        run: gh release upload "$TAG_NAME" dist/isds-setup-*.zip dist/isds-setup-*.tar.gz dist/SHA256SUMS -R "$REPO"
+        run: |
+          gh release create "$TAG_NAME" --verify-tag --draft --generate-notes -R "$REPO" \
+            dist/isds-setup-*.zip dist/isds-setup-*.tar.gz dist/SHA256SUMS
