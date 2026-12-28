@@ -10,7 +10,15 @@ import sys
 
 from isds_core import Environment, IsdsClient, IsdsError, mobile_key
 
-from .config import NAME_RE, Settings, keychain_delete, keychain_set, load_profile_file, save_profile_file
+from .config import (
+    ACCESS_LABELS,
+    NAME_RE,
+    Settings,
+    keychain_delete,
+    keychain_set,
+    load_profile_file,
+    save_profile_file,
+)
 
 
 def _ask(prompt: str, default: str | None = None, choices: tuple[str, ...] | None = None) -> str:
@@ -46,6 +54,19 @@ def setup() -> int:
     env = _ask("Prostředí: prod (ostré) nebo test (czebox.cz)", "prod", ("prod", "test"))
     print("\nZpůsob přihlášení:\n  1 = Mobilní klíč eGovernmentu (doporučeno)\n  2 = jméno a heslo")
     method = {"1": "mobile_key", "2": "password"}[_ask("Volba", "1", ("1", "2"))]
+    print("\nRozsah přístupu agenta k této schránce:\n"
+          "  1 = odesílání i příjem (čtení a stahování přijatých zpráv)\n"
+          "  2 = odesílání a odeslané zprávy (seznam, doručenky, stažení odeslaných; přijaté nikdy)\n"
+          "  3 = jen odesílání")
+    access = {"1": "full", "2": "send_sent", "3": "send_only"}[_ask("Volba", "1", ("1", "2", "3"))]
+    allow_read = False
+    if access != "full":
+        print("\nPro omezený přístup použijte účet pověřené osoby, která v ISDS NEMÁ právo číst přijaté zprávy\n"
+              "(jen „Posílat zprávy a číst odeslané“, „Vyhledávat schránky“, případně „Zobrazovat seznamy a\n"
+              "doručenky“). Přihlášení účtu s právem čtení doručuje dodané dokumenty (§ 17 odst. 3 zák. č.\n"
+              "300/2008 Sb.) a server takový účet u omezeného profilu odmítne.")
+        allow_read = _ask("Přesto povolit účet s právem čtení (přihlášení bude doručovat)? (a/n)", "n",
+                          ("a", "n")) == "a"
     username = _ask("Přihlašovací jméno do datové schránky")
     if method == "mobile_key":
         print("\nKomunikační kód vygenerujete v portálu ISDS: Nastavení > Možnosti přihlášení >\n"
@@ -58,7 +79,9 @@ def setup() -> int:
         return 1
     keychain_set(name, "username", username)
     keychain_set(name, "secret", secret)
-    data["profiles"][name] = {"method": method, "environment": env}
+    data["profiles"][name] = {"method": method, "environment": env, "access": access}
+    if allow_read:
+        data["profiles"][name]["allow_read_rights"] = True
     if not data.get("default") or _ask("Nastavit jako výchozí profil? (a/n)", "a", ("a", "n")) == "a":
         data["default"] = name
     save_profile_file(s.state_dir, data)
@@ -80,16 +103,31 @@ def login(name: str) -> int:
                                     on_waiting=lambda: print("Potvrďte přihlášení v aplikaci Mobilní klíč eGovernmentu…"))
             try:
                 with IsdsClient.from_session(sess) as c:
+                    user = c.user_info()
                     box = c.owner_info()
             finally:
                 sess.logout()
         else:
             with IsdsClient(p.username(), p.secret(), p.environment) as c:
+                user = c.user_info()  # does not cause delivery
                 box = c.owner_info()
     except (IsdsError, RuntimeError) as e:
         print(f"Přihlášení selhalo: {e}", file=sys.stderr)
         return 1
     print(f"Přihlášení v pořádku: schránka {box.box_id} ({box.box_type}), {box.name}.")
+    u = user.to_dict()
+    yes = lambda b: "ano" if b else "ne"  # noqa: E731
+    print(f"Účet: {u['user_type']}, práva: číst přijaté {yes(u['can_read_received'])}, do vlastních rukou "
+          f"{yes(u['can_read_personal_delivery'])}, odesílat {yes(u['can_send'])}, seznamy a doručenky "
+          f"{yes(u['can_view_lists'])}, vyhledávat {yes(u['can_search'])}.")
+    print(f"Nastavený přístup agenta: {ACCESS_LABELS[p.access]}.")
+    if p.access != "full" and user.can_read_received:
+        print("POZOR: účet smí číst přijaté zprávy, takže každé jeho přihlášení doručuje dodané dokumenty.\n"
+              + ("Profil to výslovně povoluje." if p.allow_read_rights else
+                 "Server tento účet pro omezený profil odmítne. Použijte pověřenou osobu bez práva čtení."))
+        return 0 if p.allow_read_rights else 1
+    if not user.can_send and p.allows("send"):
+        print("POZOR: účet nemá právo odesílat zprávy.")
     return 0
 
 
@@ -99,7 +137,7 @@ def profiles() -> int:
         print("Žádný profil. Založte ho příkazem: isds-mcp setup")
     for p in s.profiles.values():
         mark = "*" if p.name == s.default_profile else " "
-        print(f"{mark} {p.name:16} {p.environment.value:5} {p.method:11} ({p.source})")
+        print(f"{mark} {p.name:16} {p.environment.value:5} {p.method:11} {ACCESS_LABELS[p.access]:28} ({p.source})")
     return 0
 
 

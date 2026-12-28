@@ -26,6 +26,12 @@ from pathlib import Path
 from isds_core import Environment
 
 METHODS = ("password", "mobile_key")
+# full      = odesílání i příjem (čtení a stahování přijatých zpráv)
+# send_sent = odesílání + seznam, doručenky a stažení odeslaných zpráv; přijaté zprávy nikdy
+# send_only = jen odesílání (příprava konceptu, vyhledání adresáta, odeslání)
+ACCESS_LEVELS = ("full", "send_sent", "send_only")
+ACCESS_LABELS = {"full": "odesílání i příjem", "send_sent": "odesílání a odeslané zprávy",
+                 "send_only": "jen odesílání"}
 NAME_RE = re.compile(r"[a-z0-9_]{1,32}")
 _SENSITIVE_PARTS = {".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config", ".netrc", ".pgpass",
                     ".git-credentials", ".password-store", ".isds-mcp", "keychains", ".env", ".git", ".npmrc",
@@ -100,6 +106,10 @@ class Profile:
     environment: Environment
     method: str = "password"
     source: str = "keychain"  # keychain | env
+    access: str = "full"
+    # send-limited profiles refuse accounts that can read received messages, because every login of such
+    # an account delivers them (§ 17 odst. 3 zák. č. 300/2008 Sb.); set true to accept that knowingly
+    allow_read_rights: bool = False
 
     def _env_prefix(self) -> str:
         return "ISDS" if self.name == "default" else f"ISDS_{self.name.upper()}"
@@ -125,7 +135,13 @@ class Profile:
         return v
 
     def public(self) -> dict:
-        return {"name": self.name, "environment": self.environment.value, "method": self.method}
+        return {"name": self.name, "environment": self.environment.value, "method": self.method,
+                "access": self.access, "access_label": ACCESS_LABELS[self.access]}
+
+    def allows(self, capability: str) -> bool:
+        """capability: send | read_sent | read_received"""
+        return {"full": True, "send_sent": capability in ("send", "read_sent"),
+                "send_only": capability == "send"}[self.access]
 
 
 def profiles_path(state_dir: Path) -> Path:
@@ -170,9 +186,11 @@ class Settings:
 
         data = load_profile_file(state)
         for name, p in data["profiles"].items():
-            if not NAME_RE.fullmatch(name) or p.get("method") not in METHODS:
+            if not NAME_RE.fullmatch(name) or p.get("method") not in METHODS or \
+                    p.get("access", "full") not in ACCESS_LEVELS:
                 raise RuntimeError(f"Neplatný profil '{name}' v {profiles_path(state)}")
-            profiles[name] = Profile(name, Environment(p.get("environment", "test")), p["method"], "keychain")
+            profiles[name] = Profile(name, Environment(p.get("environment", "test")), p["method"], "keychain",
+                                     p.get("access", "full"), bool(p.get("allow_read_rights", False)))
 
         env_ok = _flag("ISDS_ALLOW_ENV_SECRETS")
         _capture_env_secrets()
@@ -180,7 +198,10 @@ class Settings:
             print("isds-mcp: přihlašovací údaje v proměnných prostředí ignoruji; uložte je do klíčenky příkazem "
                   "isds-mcp setup (nebo nastavte ISDS_ALLOW_ENV_SECRETS=true).", file=sys.stderr)
         if env_ok and os.environ.get("ISDS_USERNAME") and "default" not in profiles:
-            profiles["default"] = Profile("default", default_env, "password", "env")
+            access = os.environ.get("ISDS_ACCESS", "full").strip().lower()
+            if access not in ACCESS_LEVELS:
+                raise RuntimeError(f"ISDS_ACCESS musí být {', '.join(ACCESS_LEVELS)}")
+            profiles["default"] = Profile("default", default_env, "password", "env", access)
         env_profiles = os.environ.get("ISDS_PROFILES", "") if env_ok else ""
         for name in filter(None, (x.strip().lower() for x in env_profiles.split(","))):
             if not NAME_RE.fullmatch(name):
@@ -190,7 +211,10 @@ class Settings:
             if not os.environ.get(f"ISDS_{name.upper()}_USERNAME"):
                 raise RuntimeError(f"Profil '{name}': chybí ISDS_{name.upper()}_USERNAME")
             env = Environment(os.environ.get(f"ISDS_{name.upper()}_ENV", default_env.value).lower())
-            profiles[name] = Profile(name, env, "password", "env")
+            access = os.environ.get(f"ISDS_{name.upper()}_ACCESS", "full").strip().lower()
+            if access not in ACCESS_LEVELS:
+                raise RuntimeError(f"ISDS_{name.upper()}_ACCESS musí být {', '.join(ACCESS_LEVELS)}")
+            profiles[name] = Profile(name, env, "password", "env", access)
 
         roots = tuple(Path(p).expanduser().resolve() for p in
                       os.environ.get("ISDS_FILE_ROOTS", "").split(os.pathsep) if p.strip())

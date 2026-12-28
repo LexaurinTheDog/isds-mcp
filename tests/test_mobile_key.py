@@ -78,7 +78,8 @@ def test_keychain_profiles_and_tools(tmp_path, monkeypatch):
     s._sessions.clear()
 
     out = s.isds_list_profiles()
-    assert out["profiles"] == [{"name": "osobni", "environment": "test", "method": "mobile_key", "logged_in": False}]
+    assert out["profiles"] == [{"name": "osobni", "environment": "test", "method": "mobile_key", "access": "full",
+                               "access_label": "odesílání i příjem", "logged_in": False}]
     assert "user" not in json.dumps(out) and "kod" not in json.dumps(out)
     r = s.isds_list_messages()
     assert r["status"] == "error" and "isds_login" in r["message"]

@@ -2,11 +2,12 @@
 
 from .client import Environment, IsdsClient
 from .errors import IsdsAuthError, IsdsError, IsdsHttpError, IsdsStatusError
-from .models import Attachment, BoxInfo, DeliveryEvent, Message, MessageSummary, OutgoingMessage
+from .models import Attachment, BoxInfo, DeliveryEvent, Message, MessageSummary, OutgoingMessage, UserInfo
 
 __all__ = [
     "Attachment",
     "BoxInfo",
+    "UserInfo",
     "DeliveryEvent",
     "Environment",
     "IsdsAuthError",

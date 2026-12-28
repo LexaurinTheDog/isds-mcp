@@ -274,3 +274,40 @@ def test_too_many_files(srv, tmp_path):
     s, _ = srv
     p = str(tmp_path / "files" / "podani.pdf")
     assert s.isds_prepare_message("abc1234", "x", [p, p])["error_type"] == "ValueError"
+
+
+def _call(fn, *a, **k):
+    try:
+        return fn(*a, **k)
+    except Exception as e:  # tools may raise or return an error dict
+        return {"status": "error", "error": str(e)}
+
+
+@pytest.mark.parametrize("access,allowed", [
+    ("full", {"recv", "sent", "mark"}), ("send_sent", {"sent"}), ("send_only", set())])
+def test_access_levels(srv, monkeypatch, access, allowed):
+    from isds_core.models import UserInfo
+    s, _ = srv
+    monkeypatch.setenv("ISDS_ACCESS", access)
+    s = importlib.reload(s)
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", 4 | 8 | 16))
+    monkeypatch.setattr(s.IsdsClient, "list_messages", lambda self, *a: [])
+    monkeypatch.setattr(s.IsdsClient, "mark_as_downloaded", lambda self, i: None)
+    res = {"recv": _call(s.isds_list_messages, direction="received"),
+           "sent": _call(s.isds_list_messages, direction="sent"),
+           "mark": _call(s.isds_mark_as_read, "1234567")}
+    for k, r in res.items():
+        assert (r.get("status") != "error") == (k in allowed), (k, r)
+
+
+def test_send_only_refuses_account_with_read_rights(srv, monkeypatch):
+    from isds_core.models import UserInfo
+    s, _ = srv
+    monkeypatch.setenv("ISDS_ACCESS", "send_only")
+    s = importlib.reload(s)
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", 255))
+    called = []
+    monkeypatch.setattr(s.IsdsClient, "find_databox", lambda self, **k: called.append(1) or [])
+    r = _call(s.isds_find_databox, box_id="abc1234")
+    assert r["status"] == "error" and "§ 17" in json.dumps(r, ensure_ascii=False)
+    assert not called

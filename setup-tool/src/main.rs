@@ -74,6 +74,7 @@ fn save_profile(
     name: &str,
     method: &str,
     environment: &str,
+    access: &str,
     make_default: bool,
 ) -> Result<PathBuf, String> {
     let dir = state_dir();
@@ -94,7 +95,7 @@ fn save_profile(
     if !data["profiles"].is_object() {
         data["profiles"] = json!({});
     }
-    data["profiles"][name] = json!({"method": method, "environment": environment});
+    data["profiles"][name] = json!({"method": method, "environment": environment, "access": access});
     if make_default || data["default"].is_null() {
         data["default"] = json!(name);
     }
@@ -159,7 +160,7 @@ fn main() -> ExitCode {
 
     let name = loop {
         let n = ask(
-            "1/5  Název profilu (malá písmena, číslice, _)",
+            "1/6  Název profilu (malá písmena, číslice, _)",
             Some("osobni"),
             &[],
         )
@@ -170,16 +171,26 @@ fn main() -> ExitCode {
         println!("  Povolená jsou malá písmena bez diakritiky, číslice a podtržítko.");
     };
     let environment = ask(
-        "2/5  Prostředí – prod (ostrá schránka) nebo test (czebox.cz)",
+        "2/6  Prostředí – prod (ostrá schránka) nebo test (czebox.cz)",
         Some("prod"),
         &["prod", "test"],
     );
     println!("\n     1 = Mobilní klíč eGovernmentu (doporučeno)\n     2 = jméno a heslo");
-    let method = match ask("3/5  Způsob přihlášení", Some("1"), &["1", "2"]).as_str() {
+    let method = match ask("3/6  Způsob přihlášení", Some("1"), &["1", "2"]).as_str() {
         "1" => "mobile_key",
         _ => "password",
     };
-    let username = Zeroizing::new(ask("4/5  Přihlašovací jméno do datové schránky", None, &[]));
+    println!(
+        "\n  1 = odesílání i příjem\n  2 = odesílání a odeslané zprávy (přijaté nikdy)\n  3 = jen odesílání\n  \
+         U voleb 2 a 3 použijte pověřenou osobu BEZ práva číst přijaté zprávy; přihlášení účtu s tímto právem\n  \
+         doručuje dodané dokumenty (§ 17 odst. 3 zák. č. 300/2008 Sb.) a server takový účet odmítne."
+    );
+    let access = match ask("4/6  Rozsah přístupu agenta", Some("1"), &["1", "2", "3"]).as_str() {
+        "2" => "send_sent",
+        "3" => "send_only",
+        _ => "full",
+    };
+    let username = Zeroizing::new(ask("5/6  Přihlašovací jméno do datové schránky", None, &[]));
 
     if method == "mobile_key" {
         println!(
@@ -195,7 +206,7 @@ fn main() -> ExitCode {
     };
     let secret = loop {
         let a = Zeroizing::new(
-            rpassword::prompt_password(format!("5/5  {what} (nezobrazuje se): "))
+            rpassword::prompt_password(format!("6/6  {what} (nezobrazuje se): "))
                 .unwrap_or_default(),
         );
         if a.is_empty() {
@@ -235,7 +246,7 @@ fn main() -> ExitCode {
             Some("a"),
             &["a", "n"],
         ) == "a";
-    match save_profile(&name, method, &environment, make_default) {
+    match save_profile(&name, method, &environment, access, make_default) {
         Ok(p) => println!(
             "\n  Hotovo. Profil '{name}' uložen ({}), údaje v úložišti: {}.",
             p.display(),

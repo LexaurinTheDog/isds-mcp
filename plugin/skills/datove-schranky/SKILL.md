@@ -27,6 +27,10 @@ Pokud v relaci nejsou nástroje `isds_*`, nic nepředstírej. Řekni uživateli,
 - U profilu s Mobilním klíčem (`mobile_key`) zavolej `isds_login` až poté, co uživatele upozorníš, že mu přijde notifikace do aplikace Mobilní klíč eGovernmentu a že přihlášením se mohou doručit dodané dokumenty. Relace vyprší po 30 minutách nečinnosti, pak se přihlas znovu.
 - Po dokončení práce zavolej `isds_logout`.
 
+## Úroveň přístupu profilu
+
+`isds_list_profiles` ukazuje `access`: `full`, `send_sent` (odesílání a odeslané zprávy) nebo `send_only` (jen odesílání). Nepokoušej se u omezeného profilu číst přijaté zprávy. Server to odmítne a omezení může změnit jen uživatel v terminálu. Když server odmítne účet s právem čtení, vysvětli uživateli, že potřebuje pověřenou osobu bez tohoto práva (§ 17 odst. 3 zák. č. 300/2008 Sb.).
+
 ## Čtení
 
 1. `isds_list_profiles` ukáže, které schránky jsou nastavené a jestli je povoleno odesílání.

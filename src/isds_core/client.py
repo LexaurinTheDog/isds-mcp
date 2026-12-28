@@ -15,7 +15,16 @@ import httpx
 from defusedxml import ElementTree as ET
 
 from .errors import IsdsAuthError, IsdsHttpError, IsdsStatusError
-from .models import Attachment, BoxInfo, DeliveryEvent, Message, MessageSummary, OutgoingMessage, status_text
+from .models import (
+    Attachment,
+    BoxInfo,
+    DeliveryEvent,
+    Message,
+    MessageSummary,
+    OutgoingMessage,
+    UserInfo,
+    status_text,
+)
 
 
 def quoteattr(v: str) -> str:
@@ -229,6 +238,20 @@ class IsdsClient:
         body, _ = self._call_checked("access", "GetOwnerInfoFromLogin", "<v20:dbDummy/>")
         info = body.find(f".//{_q('dbOwnerInfo')}")
         return self._box(info)
+
+    def user_info(self) -> UserInfo:
+        """Type and privileges of the logged-in user (GetUserInfoFromLogin).
+
+        Per the ISDS WS documentation, access-data services such as this one do not cause delivery.
+        """
+        body, _ = self._call_checked("access", "GetUserInfoFromLogin", "<v20:dbDummy/>")
+        info = body.find(f".//{_q('dbUserInfo')}")
+        raw = _text(info, "userPrivils") if info is not None else None
+        try:
+            privils = int(raw or 0)
+        except ValueError:
+            privils = 0
+        return UserInfo(user_type=_text(info, "userType") if info is not None else None, privileges=privils)
 
     def list_messages(self, direction: str = "received", from_time: str | None = None, to_time: str | None = None,
                       limit: int = 20, offset: int = 1, status_filter: int = -1) -> list[MessageSummary]:

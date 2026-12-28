@@ -17,3 +17,7 @@ Design notes:
 - CI pins every action to a commit SHA, uses locked dependencies (`uv.lock`, `Cargo.lock`), runs `pip-audit`, and release binaries carry GitHub build-provenance attestations.
 
 Known limitation (trust boundary): a coding agent usually runs as the same OS user. A process that can execute arbitrary code as that user can read OS keychain items it was allowed to read, files in `~/.isds-mcp`, and could drive a terminal. The safeguards above stop misuse through MCP tools and prompt injection; they are not a sandbox. Prefer Mobilní klíč profiles (each login is confirmed on the phone), answer the macOS Keychain prompt with "Allow" rather than "Always Allow", and run untrusted agents in a sandbox without access to your home directory.
+
+## Access levels
+
+Profiles may be limited to `send_sent` or `send_only`. The server enforces the limit per tool. Before the first ISDS call it also checks the account's privileges via `GetUserInfoFromLogin`, which does not cause delivery. If a limited profile's account can read received messages, the server rejects it, because under Czech law (§ 17(3) Act 300/2008) any login by such an account serves pending documents.

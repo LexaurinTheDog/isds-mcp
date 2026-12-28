@@ -117,6 +117,22 @@ Podrobný ověřený návod: [docs/claude-desktop.md](docs/claude-desktop.md). N
 
 Přihlašovací cookie se drží jen v paměti běžícího serveru, na disk se nezapisuje.
 
+## Úroveň přístupu
+
+Každý profil má jednu ze tří úrovní přístupu (`access` v `profiles.json`, volba v `isds-mcp setup` i `isds-setup`, případně proměnná `ISDS_<PROFIL>_ACCESS` nebo `ISDS_ACCESS`):
+
+| Úroveň | Agent smí | Agent nesmí |
+|---|---|---|
+| `full` (výchozí) | odesílat, číst a stahovat přijaté i odeslané zprávy, doručenky, označit jako přečtené | – |
+| `send_sent` | odesílat, seznam odeslaných, stažení odeslané zprávy, doručenky odeslaných zpráv | cokoli s přijatými zprávami |
+| `send_only` | odesílat, vyhledat adresáta, informace o schránce | číst seznamy i zprávy |
+
+Server omezení vynucuje u každého nástroje. Navíc u profilů `send_sent` a `send_only` před prvním úkonem zjistí oprávnění účtu (`GetUserInfoFromLogin`, které nedoručuje). Pokud účet smí číst přijaté zprávy, server ho odmítne, protože dokument se doručí přihlášením osoby, „která má s ohledem na rozsah svého oprávnění přístup k dodanému dokumentu“ (§ 17 odst. 3 zák. č. 300/2008 Sb., znění od 1. 1. 2026, ověřeno v e-Sbírce 28. 12. 2026). Samotné omezení v serveru by tedy doručení nezabránilo. Výjimku lze vědomě povolit klíčem `"allow_read_rights": true`.
+
+U Mobilního klíče lze oprávnění zjistit až po přihlášení. Pokud účet právo čtení má, přihlášení už mohlo doručit.
+
+Jak připravit účet jen pro odesílání: oprávněná osoba nebo administrátor schránky v portálu ISDS (Nastavení › Uživatelé) založí pověřenou osobu s právy „Posílat zprávy a číst odeslané“ a „Vyhledávat schránky“, u `send_sent` i „Zobrazovat seznamy a doručenky“. Nesmí mít „Číst všechny zprávy“ ani „Číst zprávy kromě do vlastních rukou“. `isds-mcp test` vypíše oprávnění účtu.
+
 ## Uložení přihlašovacích údajů
 
 | Systém | Úložiště | Poznámka |

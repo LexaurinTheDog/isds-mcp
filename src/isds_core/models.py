@@ -105,3 +105,30 @@ class OutgoingMessage:
     legal_title_sect: str | None = None
     legal_title_par: str | None = None
     legal_title_point: str | None = None
+
+
+# ISDS user privileges (userPrivils bit mask, GetUserInfoFromLogin)
+PRIVIL_READ_NON_PERSONAL = 1  # read and download received messages (not "do vlastních rukou")
+PRIVIL_READ_ALL = 2  # read and download all received messages
+PRIVIL_CREATE_DM = 4  # create and send messages, download sent messages
+PRIVIL_VIEW_INFO = 8  # lists of messages, delivery info
+PRIVIL_SEARCH_DB = 16  # search data boxes
+PRIVIL_OWNER_ADM = 32  # administer the box
+
+
+@dataclass
+class UserInfo(_Dict):
+    user_type: str | None
+    privileges: int
+
+    @property
+    def can_read_received(self) -> bool:
+        return bool(self.privileges & (PRIVIL_READ_NON_PERSONAL | PRIVIL_READ_ALL))
+
+    def to_dict(self) -> dict:
+        p = self.privileges
+        return {"user_type": self.user_type, "privileges": p,
+                "can_read_received": self.can_read_received,
+                "can_read_personal_delivery": bool(p & PRIVIL_READ_ALL),
+                "can_send": bool(p & PRIVIL_CREATE_DM), "can_view_lists": bool(p & PRIVIL_VIEW_INFO),
+                "can_search": bool(p & PRIVIL_SEARCH_DB), "is_admin": bool(p & PRIVIL_OWNER_ADM)}
