@@ -448,6 +448,34 @@ class IsdsClient:
             raise
         return [self._box(i) for i in body.iter(_q("dbOwnerInfo"))]
 
+    def search_databoxes(self, text: str, scope: str = "ALL", page: int = 0, page_size: int = 10) -> dict:
+        """ISDSSearch2: full-text search in the public list of data boxes (name, address, IČO)."""
+        text = (text or "").strip()
+        if not 3 <= len(text) <= 255:
+            raise ValueError("Hledaný text musí mít 3 až 255 znaků.")
+        scope = (scope or "ALL").upper()
+        if scope not in ("ALL", "OVM", "OVM_MAIN"):
+            raise ValueError("scope musí být ALL, OVM nebo OVM_MAIN")
+        xml = (_el("searchText", text) + _el("searchType", "GENERAL") + _el("searchScope", scope)
+               + _el("page", max(0, int(page))) + _el("pageSize", max(1, min(int(page_size), 100))))
+        try:
+            body, _ = self._call_checked("search", "ISDSSearch2", xml)
+        except IsdsStatusError as e:
+            if e.code == "0002":
+                return {"total": 0, "last_page": True, "results": []}
+            raise
+        fields = {"dbID": "box_id", "dbType": "box_type", "dbName": "name", "dbAddress": "address", "dbICO": "ico",
+                  "dbSendOptions": "send_options"}
+        results = []
+        for r in body.iter(_q("dbResult")):
+            item = {v: _text(r, k) for k, v in fields.items() if _text(r, k) is not None}
+            if _text(r, "dbEffectiveOVM") is not None:
+                item["effective_ovm"] = _text(r, "dbEffectiveOVM") in ("1", "true")
+            results.append(item)
+        total = body.findtext(f".//{_q('totalCount')}")
+        return {"total": int(total) if total and total.isdigit() else len(results),
+                "last_page": (body.findtext(f".//{_q('lastPage')}") or "1") in ("1", "true"), "results": results}
+
     # ------------------------------------------------------------------ write API
     def build_create_message_xml(self, msg: OutgoingMessage) -> str:
         validate_box_id(msg.recipient_box_id)

@@ -383,14 +383,14 @@ def _call(fn, *a, **k):
 
 
 @pytest.mark.parametrize("access,allowed", [
-    ("full", {"recv", "sent", "mark"}), ("send_sent", {"sent"}), ("send_only", set())])
+    ("full", {"recv", "sent", "mark"}), ("send_sent", {"sent", "recv"}), ("send_only", set())])
 def test_access_levels(srv, monkeypatch, access, allowed):
     from isds_core.models import UserInfo
     s, _ = srv
     monkeypatch.setenv("ISDS_ACCESS", access)
     s = importlib.reload(s)
     monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", 4 | 8 | 16))
-    monkeypatch.setattr(s.IsdsClient, "list_messages", lambda self, *a: [])
+    monkeypatch.setattr(s.IsdsClient, "list_messages", lambda self, *a, **k: [])
     monkeypatch.setattr(s.IsdsClient, "mark_as_downloaded", lambda self, i: None)
     res = {"recv": _call(s.isds_list_messages, direction="received"),
            "sent": _call(s.isds_list_messages, direction="sent"),
@@ -444,3 +444,34 @@ def test_sending_options_for_send_only(srv, monkeypatch):
     r = s.isds_get_sending_options()
     assert r["status"] == "ok" and r["credit_czk"] == 123.45 and r["pdz"][0]["PDZType"] == "E"
     assert r["access"] == "send_only"
+
+
+def test_send_sent_lists_only_pending_received(srv, monkeypatch):
+    from isds_core.models import MessageSummary, UserInfo
+    s, _ = srv
+    monkeypatch.setenv("ISDS_ACCESS", "send_sent")
+    s = importlib.reload(s)
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("ENTRUSTED_USER", 28))
+    seen = {}
+
+    def fake(self, direction, *a, status_filter=-1):
+        seen["filter"] = status_filter
+        return [MessageSummary("1", status=4), MessageSummary("2", status=6)]
+    monkeypatch.setattr(s.IsdsClient, "list_messages", fake)
+    r = s.isds_list_messages(direction="received")
+    assert seen["filter"] == 16 and r["pending_only"] and [m["dm_id"] for m in r["messages"]] == ["1"]
+    monkeypatch.setattr(s.IsdsClient, "download_message", lambda *a, **k: 1 / 0)
+    assert s.isds_download_message("1234567")["status"] == "error"
+
+
+def test_search_databoxes_allowed_for_send_only(srv, monkeypatch):
+    from isds_core.models import UserInfo
+    s, _ = srv
+    monkeypatch.setenv("ISDS_ACCESS", "send_only")
+    s = importlib.reload(s)
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("ENTRUSTED_USER", 20))
+    monkeypatch.setattr(s.IsdsClient, "search_databoxes",
+                        lambda self, *a: {"total": 1, "last_page": True, "results": [{"box_id": "5h6abkg"}]})
+    r = s.isds_search_databoxes("okresní soud")
+    assert r["status"] == "ok" and r["results"][0]["box_id"] == "5h6abkg"
+    assert s.isds_list_messages(direction="received")["status"] == "error"

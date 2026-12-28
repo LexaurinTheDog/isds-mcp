@@ -26,7 +26,7 @@ def account(tmp_path, monkeypatch):
     store = Mock(name="test-store", get=records.get, set=records.__setitem__,
                  delete=lambda k: records.pop(k, None), label="mock")
     monkeypatch.setattr(secrets, "_store", store)
-    monkeypatch.setattr(IsdsClient, "list_messages", lambda *args: [MessageSummary("1")])
+    monkeypatch.setattr(IsdsClient, "list_messages", lambda *args, **kw: [MessageSummary("1")])
     monkeypatch.setattr(IsdsClient, "owner_info", lambda self: BoxInfo("abc1234"))
     monkeypatch.setattr(IsdsClient, "user_info", lambda self: UserInfo("test", 4 | 8 | 16))
     monkeypatch.setattr(cli, "_require_tty", lambda: None)
@@ -43,7 +43,8 @@ def test_running_server_enforces_downgrade_and_removal(account, tmp_path):
     save, _ = account
     assert server.isds_list_messages()["status"] == "ok"
     save(access="send_sent")
-    assert server.isds_list_messages()["error_type"] == "PermissionError"
+    assert server.isds_download_message("1")["error_type"] == "PermissionError"
+    assert server.isds_list_messages()["pending_only"] is True
     assert server.isds_list_messages(direction="sent")["status"] == "ok"
     config.save_profile_file(tmp_path, {"profiles": {}})
     assert server.isds_list_messages(direction="sent")["status"] == "error"

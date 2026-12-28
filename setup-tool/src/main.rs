@@ -228,7 +228,7 @@ fn main() -> ExitCode {
         _ => "password",
     };
     println!(
-        "\n  1 = odesílání i příjem\n  2 = odesílání a odeslané zprávy (přijaté nikdy)\n  3 = jen odesílání\n  \
+        "\n  1 = odesílání i příjem\n  2 = odesílání, odeslané zprávy a obálky nepřevzatých přijatých (neotevírá je)\n  3 = jen odesílání\n  \
          U voleb 2 a 3 použijte pověřenou osobu BEZ práva číst přijaté zprávy; přihlášení účtu s tímto právem\n  \
          doručuje dodané dokumenty (§ 17 odst. 3 zák. č. 300/2008 Sb.) a server takový účet odmítne."
     );
