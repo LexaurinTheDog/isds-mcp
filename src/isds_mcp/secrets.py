@@ -118,7 +118,7 @@ class FileStore:
             if st.st_uid != os.getuid():
                 raise SecretStoreError(f"{self.path} nepatří aktuálnímu uživateli.")
             parent = os.stat(self.path.parent)
-            if parent.st_mode & 0o022 or parent.st_uid != os.getuid():
+            if parent.st_mode & 0o077 or parent.st_uid != os.getuid():
                 raise SecretStoreError(f"Složka {self.path.parent} musí patřit vám a mít práva 700.")
             return json.load(f)
 

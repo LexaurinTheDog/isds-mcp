@@ -134,7 +134,7 @@ def approve(draft_ids: list[str]) -> int:
         print(f"\nKoncept {draft_id}\n" + server.describe_draft(d))
         print("\nOdeslání datové zprávy je nevratný právní úkon.")
         if _ask("Pro schválení napište ODESLAT", "", None) == "ODESLAT":
-            server.approve_draft(draft_id)
+            server.approve_draft(draft_id, d["fingerprint"])
             print("Schváleno. Agent teď může zprávu odeslat.")
         else:
             print("Neschváleno.")

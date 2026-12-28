@@ -28,7 +28,35 @@ from isds_core import Environment
 METHODS = ("password", "mobile_key")
 NAME_RE = re.compile(r"[a-z0-9_]{1,32}")
 _SENSITIVE_PARTS = {".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config", ".netrc", ".pgpass",
-                    ".git-credentials", ".password-store", ".isds-mcp", "Keychains", ".env"}
+                    ".git-credentials", ".password-store", ".isds-mcp", "keychains", ".env", ".git", ".npmrc",
+                    ".pypirc", ".claude", ".codex", ".gcloud", ".cursor", ".vscode"}
+_CASE_INSENSITIVE = sys.platform in ("darwin", "win32")
+
+
+def _key_parts(p: Path) -> tuple[str, ...]:
+    return tuple(x.casefold() for x in p.parts) if _CASE_INSENSITIVE else p.parts
+
+
+_SECRET_SUFFIXES = (".env", ".key", ".pem", ".p12", ".pfx", ".kdbx", ".keychain", ".keychain-db", ".gpg", ".asc",
+                    ".ppk", ".jks", ".keystore")
+_SECRET_WORDS = ("credential", "secret", "passw", "hesl", "token", "id_rsa", "id_ed25519", "id_ecdsa")
+
+
+def _sensitive(p: Path) -> bool:
+    """Hidden components (dot-files/-dirs) and secret-looking file names are never attachable."""
+    for part in p.parts[1:]:
+        c = part.casefold()
+        if c.startswith(".") or c in _SENSITIVE_PARTS:
+            return True
+    name = p.name.casefold()
+    return name.endswith(_SECRET_SUFFIXES) or any(w in name for w in _SECRET_WORDS) or \
+        name in ("claude_desktop_config.json", "config.toml", "mcp.json", "profiles.json")
+
+
+def _within(child: Path, parent: Path) -> bool:
+    """child == parent or below it; case-insensitive on macOS/Windows file systems."""
+    c, q = _key_parts(child), _key_parts(parent)
+    return c[:len(q)] == q
 _ENV_SECRETS: dict[str, str] = {}
 
 
@@ -108,7 +136,9 @@ def load_profile_file(state_dir: Path) -> dict:
     p = profiles_path(state_dir)
     if not p.exists():
         return {"default": None, "profiles": {}}
-    data = json.loads(p.read_text(encoding="utf-8"))
+    from .safety import read_regular
+
+    data = json.loads(read_regular(p, 1_000_000))
     data.setdefault("profiles", {})
     return data
 
@@ -130,6 +160,7 @@ class Settings:
     download_dir: Path
     state_dir: Path
     mobile_key_timeout_s: float
+    require_terminal_approval: bool = False
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -165,7 +196,7 @@ class Settings:
                       os.environ.get("ISDS_FILE_ROOTS", "").split(os.pathsep) if p.strip())
         home = Path.home().resolve()
         for r in roots:
-            if r == home or r.parent == r or state.is_relative_to(r):
+            if r.parent == r or _within(home, r) or _within(state, r):
                 raise RuntimeError(f"ISDS_FILE_ROOTS nesmí být {r}: zvolte konkrétní pracovní složku s podáními.")
         default = os.environ.get("ISDS_DEFAULT_PROFILE") or data.get("default") or next(iter(profiles), "default")
         return cls(
@@ -177,6 +208,7 @@ class Settings:
             file_roots=roots,
             download_dir=Path(os.environ.get("ISDS_DOWNLOAD_DIR", state / "downloads")).expanduser().resolve(),
             state_dir=state,
+            require_terminal_approval=_flag("ISDS_REQUIRE_TERMINAL_APPROVAL"),
             mobile_key_timeout_s=max(10.0, min(float(os.environ.get("ISDS_MOBILE_KEY_TIMEOUT", "120")), 600.0)),
         )
 
@@ -192,13 +224,12 @@ class Settings:
         if not self.file_roots:
             raise PermissionError("Přílohy nelze číst: uživatel musí nastavit ISDS_FILE_ROOTS na složku s podáními.")
         p = Path(path).expanduser().resolve()
-        if p.is_relative_to(self.state_dir) or any(part in _SENSITIVE_PARTS or part.startswith(".env")
-                                                   for part in p.parts):
-            raise PermissionError(f"Soubor {p} leží v chráněné složce a nelze ho přiložit.")
-        if not any(p == r or r in p.parents for r in self.file_roots):
+        if _within(p, self.state_dir) or _sensitive(p):
+            raise PermissionError(f"Soubor {path} je skrytý, citlivý nebo leží v chráněné složce a nelze ho přiložit.")
+        if not any(_within(p, r) for r in self.file_roots):
             raise PermissionError(
-                f"Soubor {p} leží mimo povolené složky ({', '.join(map(str, self.file_roots))}). Rozšiřte ISDS_FILE_ROOTS."
+                f"Soubor {path} leží mimo povolené složky ({', '.join(map(str, self.file_roots))}). Rozšiřte ISDS_FILE_ROOTS."
             )
         if not p.is_file():
-            raise FileNotFoundError(f"Soubor {p} neexistuje.")
+            raise FileNotFoundError(f"Soubor {path} neexistuje.")
         return p

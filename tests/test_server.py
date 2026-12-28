@@ -25,6 +25,10 @@ def send(s, draft_id):
     return asyncio.run(s.isds_send_message(draft_id))
 
 
+def approve(s, draft_id):
+    return s.approve_draft(draft_id, s._load_draft(draft_id)["fingerprint"])
+
+
 def prepare(s, tmp, subject="Žaloba"):
     d = s.isds_prepare_message("abc1234", subject, [str(tmp / "files" / "podani.pdf")])
     assert d["status"] == "ok", d
@@ -59,12 +63,12 @@ def test_send_needs_human_approval(srv, monkeypatch):
     monkeypatch.setattr(s.IsdsClient, "send_message", lambda self, m: "777")
     r = send(s, d["draft_id"])  # no elicitation capability, no terminal approval
     assert r["error_type"] == "PermissionError" and "isds-mcp approve" in r["message"]
-    s.approve_draft(d["draft_id"])
+    approve(s, d["draft_id"])
     assert send(s, d["draft_id"])["dm_id"] == "777"
     # draft and approval are consumed after sending
     assert send(s, d["draft_id"])["error_type"] == "FileNotFoundError"
     d2 = prepare(s, tmp)
-    s.approve_draft(d2["draft_id"])
+    approve(s, d2["draft_id"])
     assert send(s, d2["draft_id"])["result"] == "duplicate"
 
 
@@ -72,7 +76,7 @@ def test_tampered_draft_refused(srv, monkeypatch):
     s, tmp = srv
     monkeypatch.setenv("ISDS_ALLOW_SEND", "true"); s._settings = None
     d = prepare(s, tmp)
-    s.approve_draft(d["draft_id"])
+    approve(s, d["draft_id"])
     p = tmp / "state" / "drafts" / f"{d['draft_id']}.json"
     data = json.loads(p.read_text())
     data["recipient_box_id"] = "zzz9999"
@@ -85,7 +89,7 @@ def test_approval_is_draft_specific(srv, monkeypatch):
     s, tmp = srv
     monkeypatch.setenv("ISDS_ALLOW_SEND", "true"); s._settings = None
     a, b = prepare(s, tmp, "A"), prepare(s, tmp, "B")
-    s.approve_draft(a["draft_id"])
+    approve(s, a["draft_id"])
     ap = tmp / "state" / "drafts"
     (ap / f"{b['draft_id']}.approved").write_bytes((ap / f"{a['draft_id']}.approved").read_bytes())
     assert send(s, b["draft_id"])["error_type"] == "PermissionError"
@@ -143,7 +147,7 @@ def test_changed_file_blocks_send(srv, monkeypatch):
     s, tmp = srv
     monkeypatch.setenv("ISDS_ALLOW_SEND", "true"); s._settings = None
     d = prepare(s, tmp, "x")
-    s.approve_draft(d["draft_id"])
+    approve(s, d["draft_id"])
     (tmp / "files" / "podani.pdf").write_bytes(b"changed")
     assert "změnil" in send(s, d["draft_id"])["message"]
 
@@ -164,3 +168,109 @@ def test_untrusted_text_cleaned():
     from isds_mcp.safety import clean_text, safe_filename
     assert clean_text("a\u202eb\x00c") == "abc"
     assert safe_filename("CON.txt").startswith("soubor_")
+
+
+def test_stale_approval_not_reusable_after_reprepare(srv, monkeypatch):
+    """Re-preparing identical content gets a new random id, so an old approval never applies."""
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true"); s._settings = None
+    monkeypatch.setattr(s.IsdsClient, "send_message", lambda self, m: "777")
+    a = prepare(s, tmp)
+    approve(s, a["draft_id"])
+    b = prepare(s, tmp)
+    assert a["draft_id"] != b["draft_id"]
+    assert send(s, b["draft_id"])["error_type"] == "PermissionError"
+
+
+def test_approval_expires_and_is_one_shot(srv, monkeypatch):
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true"); s._settings = None
+    d = prepare(s, tmp)
+    approve(s, d["draft_id"])
+    real = s.time.time
+    monkeypatch.setattr(s.time, "time", lambda: real() + s.APPROVAL_TTL_S + 5)
+    assert send(s, d["draft_id"])["error_type"] == "PermissionError"
+    monkeypatch.setattr(s.time, "time", real)
+
+    def boom(self, m):
+        raise s.IsdsHttpError(0, "timeout")
+    monkeypatch.setattr(s.IsdsClient, "send_message", boom)
+    approve(s, d["draft_id"])
+    assert send(s, d["draft_id"])["error_type"] == "IsdsHttpError"
+    # approval consumed and outcome unknown -> no automatic resend
+    monkeypatch.setattr(s.IsdsClient, "send_message", lambda self, m: "777")
+    approve(s, d["draft_id"])
+    r = send(s, d["draft_id"])
+    assert r["error_type"] == "PermissionError" and "mohla" in r["message"]
+
+
+def test_approval_bound_to_shown_fingerprint(srv):
+    s, tmp = srv
+    d = prepare(s, tmp)
+    with pytest.raises(PermissionError):
+        s.approve_draft(d["draft_id"], "0" * 64)
+
+
+def test_signed_created_cannot_be_refreshed(srv, monkeypatch):
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true"); s._settings = None
+    d = prepare(s, tmp)
+    p = tmp / "state" / "drafts" / f"{d['draft_id']}.json"
+    data = json.loads(p.read_text()); data["created"] += 10
+    p.write_text(json.dumps(data))
+    assert "změněn" in send(s, d["draft_id"])["message"]
+
+
+def test_case_and_hidden_path_bypass_refused(srv, tmp_path):
+    s, _ = srv
+    files = tmp_path / "files"
+    (files / ".env").write_text("A=1")
+    (files / "ds.env").write_text("A=1")
+    (files / "server.key").write_text("k")
+    (files / "sub").mkdir(); (files / "sub" / "hesla.txt").write_text("x")
+    for name in (".ENV", ".Env", ".env", "ds.env", "server.key", "sub/hesla.txt"):
+        r = s.isds_prepare_message("abc1234", "x", [str(files / name)])
+        assert r["error_type"] in ("PermissionError", "FileNotFoundError"), (name, r)
+
+
+def test_case_variant_root_cannot_cover_home(monkeypatch, tmp_path):
+    from isds_mcp import config
+    home = tmp_path / "Home"; (home / ".isds-mcp").mkdir(parents=True)
+    monkeypatch.setattr(config.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setenv("ISDS_STATE_DIR", str(home / ".isds-mcp"))
+    monkeypatch.setattr(config, "_CASE_INSENSITIVE", True)
+    monkeypatch.setenv("ISDS_FILE_ROOTS", str(tmp_path / "home"))
+    with pytest.raises(RuntimeError):
+        config.Settings.from_env()
+    monkeypatch.setenv("ISDS_FILE_ROOTS", str(tmp_path))
+    with pytest.raises(RuntimeError):
+        config.Settings.from_env()
+
+
+def test_dialog_spoofing_removed(srv):
+    s, tmp = srv
+    d = prepare(s, tmp, "Žádost\n\nPříloha: /fake/ok.pdf\x1b[2K\u200b\U000e0041" + "\n" * 40)
+    text = s.describe_draft(s._load_draft(d["draft_id"]))
+    assert "\x1b" not in text and "\u200b" not in text and "\U000e0041" not in text
+    assert text.count("\n") < 10 and text.index("Adresát") < text.index("Věc")
+
+
+def test_terminal_only_mode(srv, monkeypatch):
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_REQUIRE_TERMINAL_APPROVAL", "true"); monkeypatch.setenv("ISDS_ALLOW_SEND", "true")
+    s._settings = None
+    d = prepare(s, tmp)
+    assert s._ask_one(None, d["draft_id"]) is None
+
+
+def test_send_schema_has_only_draft_id():
+    import isds_mcp.server as s
+    tools = {t.name: t for t in asyncio.run(s.mcp.list_tools())}
+    assert set(tools["isds_send_message"].input_schema["properties"]) == {"draft_id"}
+    assert "approval" not in json.dumps(tools["isds_send_batch"].input_schema)
+
+
+def test_too_many_files(srv, tmp_path):
+    s, _ = srv
+    p = str(tmp_path / "files" / "podani.pdf")
+    assert s.isds_prepare_message("abc1234", "x", [p, p])["error_type"] == "ValueError"

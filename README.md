@@ -27,10 +27,10 @@ Každý nástroj má `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint
 ## Bezpečnostní model
 
 1. **Výchozí režim jen pro čtení.** Odesílání se zapíná proměnnou `ISDS_ALLOW_SEND=true`.
-2. **Odeslání schvaluje člověk.** `isds_prepare_message` uloží podepsaný koncept (HMAC, platnost 24 hodin) a vrátí jen `draft_id`. `isds_send_message` si pak vyžádá souhlas přímo od člověka: v dialogu MCP klienta (elicitation) s úplným přehledem adresáta, věci a příloh, nebo, pokud klient dialog neumí, příkazem `isds-mcp approve <draft_id>` v terminálu, kde uživatel napíše `ODESLAT`. Agent souhlas sám vytvořit nemůže přes žádný nástroj. Koncept upravený po přípravě se odmítne.
+2. **Odeslání schvaluje člověk.** `isds_prepare_message` uloží podepsaný koncept (HMAC, platnost 24 hodin) a vrátí jen `draft_id`. `isds_send_message` si pak vyžádá souhlas přímo od člověka: v dialogu MCP klienta (elicitation) s úplným přehledem adresáta, věci a příloh, nebo, pokud klient dialog neumí, příkazem `isds-mcp approve <draft_id>` v terminálu, kde uživatel napíše `ODESLAT`. Agent souhlas sám vytvořit nemůže přes žádný nástroj. Koncept upravený po přípravě se odmítne. Schválení v terminálu platí 15 minut, jen pro zobrazený koncept a jen na jeden pokus. Proměnná `ISDS_REQUIRE_TERMINAL_APPROVAL=true` vypne schvalování dialogem a vyžaduje vždy terminál.
 3. **Žádné duplicity.** Každé odeslání se zapíše do deníku `~/.isds-mcp/journal.jsonl`. Shodný koncept se podruhé neodešle.
 4. **Přihlašovací údaje mimo agenta.** Zadávají se jen v terminálu (`isds-mcp setup`) a ukládají do úložiště operačního systému. Žádný nástroj je nepřijímá ani nevrací.
-5. **Kontrola souborů.** Přílohy se čtou jen ze složek v `ISDS_FILE_ROOTS`; bez nastavení nelze přikládat nic. Domovská složka ani kořen disku jako povolená složka nejdou, soubory v `.ssh`, `.aws`, `.config`, `.env*` a ve složce serveru se nikdy nepřiloží. Pokud se soubor po přípravě konceptu změní (SHA-256), odeslání se odmítne. Stažené soubory se ukládají s právy 0600, bez přepisu a bez následování symbolických odkazů.
+5. **Kontrola souborů.** Přílohy se čtou jen ze složek v `ISDS_FILE_ROOTS`; bez nastavení nelze přikládat nic. Domovská složka ani kořen disku jako povolená složka nejdou, skryté soubory a složky (začínající tečkou), soubory jako `*.env`, `*.key`, `*.pem` nebo s „heslo“, „token“, „secret“ v názvu a soubory ve složce serveru se nikdy nepřiloží (bez ohledu na velká a malá písmena). Pokud se soubor po přípravě konceptu změní (SHA-256), odeslání se odmítne. Stažené soubory se ukládají s právy 0600, bez přepisu, bez následování symbolických odkazů a s příznakem „staženo z internetu“ (Windows Mark-of-the-Web, macOS karanténa), takže Office u nich blokuje makra.
 6. **Obsah zpráv je nedůvěryhodný.** Předmět, odesílatel a názvy příloh pocházejí od třetích stran; server z nich odstraní řídicí a obousměrné znaky (např. U+202E) a agentovi výslovně říká, že jde o data, ne pokyny.
 7. **Nástroje, které se přihlašují do ISDS, nejsou označeny jako jen pro čtení**, protože přihlášení může doručit dokumenty. Klient se proto může před jejich spuštěním zeptat.
 8. **Hromadné odeslání má limit.** `ISDS_MAX_BATCH` (výchozí 25 zpráv na volání), `ISDS_BATCH_DELAY` (výchozí 1 s).
@@ -76,7 +76,7 @@ Další příkazy: `isds-mcp profiles`, `isds-mcp login <profil>` (test přihlá
 
 #### Claude Code
 ```bash
-claude mcp add isds -- uvx isds-mcp@0.3.0
+claude mcp add isds -- uvx isds-mcp@0.3.1
 ```
 Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```
@@ -87,7 +87,7 @@ Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```toml
 [mcp_servers.isds]
 command = "uvx"
-args = ["isds-mcp@0.3.0"]
+args = ["isds-mcp@0.3.1"]
 ```
 
 #### Claude Desktop
@@ -95,7 +95,7 @@ Podrobný ověřený návod: [docs/claude-desktop.md](docs/claude-desktop.md). N
 
 #### Cursor, Gemini CLI, VS Code
 ```json
-{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.3.0"] } } }
+{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.3.1"] } } }
 ```
 
 ## Přihlášení

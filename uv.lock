@@ -370,7 +370,7 @@ wheels = [
 
 [[package]]
 name = "isds-mcp"
-version = "0.3.0"
+version = "0.3.1"
 source = { editable = "." }
 dependencies = [
     { name = "defusedxml" },
@@ -390,7 +390,7 @@ requires-dist = [
     { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "keyring", specifier = ">=25" },
-    { name = "mcp", specifier = ">=2.4,<3" },
+    { name = "mcp", specifier = ">=2.4.1,<2.5" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8" },
 ]

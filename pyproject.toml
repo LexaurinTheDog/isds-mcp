@@ -1,6 +1,6 @@
 [project]
 name = "isds-mcp"
-version = "0.3.0"
+version = "0.3.1"
 description = "MCP server and Python library for Czech data boxes (ISDS, datové schránky)"
 readme = "README.md"
 license = "MIT"
@@ -15,7 +15,7 @@ classifiers = [
 dependencies = [
   "httpx>=0.27",
   "defusedxml>=0.7.1",
-  "mcp>=2.4,<3",
+  "mcp>=2.4.1,<2.5",  # approval relies on Resolve/elicitation semantics; bump deliberately
   "keyring>=25",
 ]
 
@@ -30,7 +30,7 @@ Homepage = "https://github.com/LexaurinTheDog/isds-mcp"
 Issues = "https://github.com/LexaurinTheDog/isds-mcp/issues"
 
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.sdist]

@@ -78,6 +78,9 @@ fn save_profile(
 ) -> Result<PathBuf, String> {
     let dir = state_dir();
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    if fs::symlink_metadata(&dir).map_err(|e| e.to_string())?.file_type().is_symlink() {
+        return Err(format!("{} je symbolický odkaz, odmítám ho použít.", dir.display()));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

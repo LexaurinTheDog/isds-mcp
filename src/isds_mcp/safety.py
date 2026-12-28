@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import stat
+import sys
 import unicodedata
 from pathlib import Path
 
@@ -24,11 +25,53 @@ _BINARY = getattr(os, "O_BINARY", 0)
 def private_dir(path: Path) -> Path:
     """Create *path* (and parents) and make it 0700 on POSIX. Refuses symlinks."""
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if path.is_symlink():
+    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
         raise PermissionError(f"{path} je symbolický odkaz, odmítám ho použít.")
     if os.name != "nt":
         os.chmod(path, 0o700)
+    else:
+        _restrict_windows_acl(path)
     return path
+
+
+_acl_done: set[str] = set()
+
+
+def _restrict_windows_acl(path: Path) -> None:
+    """Windows has no chmod: drop inherited ACEs and grant only the current user (best effort)."""
+    key = str(path).lower()
+    if key in _acl_done:
+        return
+    _acl_done.add(key)
+    import subprocess
+
+    user = os.environ.get("USERNAME")
+    if not user:
+        return
+    sysroot = os.environ.get("SystemRoot", r"C:\Windows")
+    icacls = os.path.join(sysroot, "System32", "icacls.exe")  # absolute path: no PATH/CWD lookup
+    try:
+        subprocess.run([icacls, str(path), "/inheritance:r", "/grant:r", f"{user}:(OI)(CI)F"],
+                       check=False, capture_output=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def mark_downloaded(path: Path, source: str = "isds-mcp") -> None:
+    """Mark-of-the-Web / quarantine so Office macro blocking, SmartScreen and Gatekeeper apply."""
+    try:
+        if os.name == "nt":
+            with open(f"{path}:Zone.Identifier", "w", encoding="ascii") as f:
+                f.write("[ZoneTransfer]\r\nZoneId=3\r\n")
+        elif sys.platform == "darwin":
+            import ctypes
+            import time as _t
+
+            libc = ctypes.CDLL("libSystem.dylib", use_errno=True)
+            val = f"0081;{int(_t.time()):x};{source};".encode()
+            libc.setxattr(str(path).encode(), b"com.apple.quarantine", val, len(val), 0, 0)
+    except Exception:  # noqa: BLE001 - best effort, never block saving
+        pass
 
 
 def write_private(path: Path, data: bytes) -> None:
@@ -52,6 +95,8 @@ def write_private(path: Path, data: bytes) -> None:
 
 def append_private(path: Path, line: str) -> None:
     private_dir(path.parent)
+    if not _NOFOLLOW and path.is_symlink():
+        raise PermissionError(f"{path} je symbolický odkaz.")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | _NOFOLLOW | _BINARY, 0o600)
     with os.fdopen(fd, "ab") as f:
         f.write(line.encode("utf-8"))
@@ -66,11 +111,19 @@ def create_exclusive(path: Path, data: bytes) -> None:
 
 def read_regular(path: Path, max_bytes: int) -> bytes:
     """Read a regular file without following a final symlink, bounded by *max_bytes*."""
+    if not _NOFOLLOW and path.is_symlink():
+        raise PermissionError(f"{path} je symbolický odkaz.")
     fd = os.open(path, os.O_RDONLY | _NOFOLLOW | _BINARY)
     with os.fdopen(fd, "rb") as f:
         st = os.fstat(f.fileno())
         if not stat.S_ISREG(st.st_mode):
             raise PermissionError(f"{path} není běžný soubor.")
+        try:
+            now = os.stat(path, follow_symlinks=False)
+        except OSError:
+            now = None
+        if now is None or (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
+            raise PermissionError(f"{path} se během otevírání změnil.")
         if st.st_size > max_bytes:
             raise ValueError(f"Soubor {path.name} má {st.st_size / 1048576:.1f} MB, limit je "
                              f"{max_bytes / 1048576:.0f} MB.")
@@ -88,12 +141,20 @@ def safe_filename(name: str, fallback: str = "soubor") -> str:
     base = clean_text(Path(name.replace("\\", "/")).name, 200)
     safe = "".join(ch if ch.isalnum() or ch in "._- " else "_" for ch in base)
     safe = safe.strip(" .").lstrip(".")[:150].rstrip(" .")
-    if not safe or safe in (".", "..") or safe.split(".")[0].upper() in _WIN_RESERVED:
+    if not safe or safe in (".", "..") or safe.split(".")[0].strip().upper() in _WIN_RESERVED:
         safe = f"{fallback}_{safe}" if safe and safe not in (".", "..") else fallback
     return safe
 
 
 # ------------------------------------------------------------------ untrusted text
+def _invisible(ch: str) -> bool:
+    """Control, format (ZWSP, BOM, soft hyphen, tag block), private-use, unassigned, line/para separators
+    and variation selectors: used for ASCII smuggling and display spoofing."""
+    o = ord(ch)
+    return (unicodedata.category(ch) in ("Cc", "Cf", "Co", "Cn", "Zl", "Zp")
+            or 0xFE00 <= o <= 0xFE0F or 0xE0100 <= o <= 0xE01EF)
+
+
 _BIDI = re.compile("[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]")
 
 
@@ -102,7 +163,20 @@ def clean_text(value, limit: int = 1000):
     if not isinstance(value, str):
         return value
     v = _BIDI.sub("", value)
-    v = "".join(ch for ch in v if ch in "\t\n" or unicodedata.category(ch) != "Cc")
+    v = "".join(ch for ch in v if ch in "\t\n" or not _invisible(ch))
+    return v if len(v) <= limit else v[:limit] + "…"
+
+
+_LINEBREAKS = re.compile("[\r\n\t\u0085\u2028\u2029]+")
+
+
+def clean_line(value, limit: int = 300):
+    """Single-line text for prompts: no control/format characters (ANSI ESC, bidi), no line breaks."""
+    if not isinstance(value, str):
+        return value
+    v = _LINEBREAKS.sub(" ", value)
+    v = "".join(ch for ch in v if not _invisible(ch))
+    v = v.strip()
     return v if len(v) <= limit else v[:limit] + "…"
 
 
@@ -117,19 +191,28 @@ def clean_tree(obj, limit: int = 1000):
 # ------------------------------------------------------------------ signed drafts
 def _key(state_dir: Path) -> bytes:
     p = state_dir / "draft.key"
-    try:
-        k = read_regular(p, 64)
-        if len(k) == 32:
-            return k
-    except FileNotFoundError:
-        pass
-    k = secrets.token_bytes(32)
-    write_private(p, k)
-    return k
+    for _ in range(2):
+        try:
+            k = read_regular(p, 64)
+        except FileNotFoundError:
+            private_dir(state_dir)
+            try:
+                create_exclusive(p, secrets.token_bytes(32))
+            except FileExistsError:
+                pass  # another process created it first; read theirs
+            continue
+        if len(k) != 32:
+            raise PermissionError(f"{p} je poškozený. Smažte ho; rozpracované koncepty bude nutné připravit znovu.")
+        return k
+    raise PermissionError(f"{p} nelze vytvořit.")
+
+
+_META = ("fingerprint", "created", "signature", "nonce", "draft_id")
 
 
 def canonical(draft: dict) -> bytes:
-    core = {k: v for k, v in draft.items() if k not in ("fingerprint", "created", "signature")}
+    """Content of the legal act (used for duplicate detection); excludes per-draft metadata."""
+    core = {k: v for k, v in draft.items() if k not in _META}
     return json.dumps(core, sort_keys=True, ensure_ascii=False).encode()
 
 
