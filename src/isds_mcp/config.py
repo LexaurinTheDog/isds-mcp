@@ -9,8 +9,9 @@ Secret store entries (service ``isds-mcp``, see ``isds_mcp.secrets``): ``<profil
 (password, or the Mobilní klíč communication code). They are written only by the interactive
 ``isds-mcp setup`` command run by the user in a terminal.
 
-Legacy environment variables (``ISDS_USERNAME`` / ``ISDS_PASSWORD``, ``ISDS_PROFILES``) are still
-accepted for password profiles, but keychain profiles are recommended.
+Legacy environment variables (``ISDS_USERNAME`` / ``ISDS_PASSWORD``, ``ISDS_PROFILES``) are accepted
+only with ``ISDS_ALLOW_ENV_SECRETS=true``: MCP client config files are readable by agents. The values are
+moved out of ``os.environ`` at startup so child processes do not inherit them.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +27,19 @@ from isds_core import Environment
 
 METHODS = ("password", "mobile_key")
 NAME_RE = re.compile(r"[a-z0-9_]{1,32}")
+_SENSITIVE_PARTS = {".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config", ".netrc", ".pgpass",
+                    ".git-credentials", ".password-store", ".isds-mcp", "Keychains", ".env"}
+_ENV_SECRETS: dict[str, str] = {}
+
+
+def _capture_env_secrets() -> None:
+    """Move legacy env passwords into process memory (not inherited by subprocesses)."""
+    for k in [k for k in os.environ if k.startswith("ISDS_") and k.endswith("_PASSWORD")]:
+        _ENV_SECRETS[k] = os.environ.pop(k)
+
+
+def _env_secret(key: str) -> str | None:
+    return _ENV_SECRETS.get(key) or os.environ.get(key)
 
 
 def _flag(name: str, default: bool = False) -> bool:
@@ -73,7 +88,7 @@ class Profile:
 
     def secret(self) -> str:
         if self.source == "env":
-            v = os.environ.get(f"{self._env_prefix()}_PASSWORD") or keychain_get(self.name, "secret")
+            v = _env_secret(f"{self._env_prefix()}_PASSWORD") or keychain_get(self.name, "secret")
         else:
             v = keychain_get(self.name, "secret")
         if not v:
@@ -99,13 +114,9 @@ def load_profile_file(state_dir: Path) -> dict:
 
 
 def save_profile_file(state_dir: Path, data: dict) -> None:
-    state_dir.mkdir(parents=True, exist_ok=True)
-    os.chmod(state_dir, 0o700)
-    p = profiles_path(state_dir)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.chmod(tmp, 0o600)
-    tmp.replace(p)
+    from .safety import write_private
+
+    write_private(profiles_path(state_dir), json.dumps(data, ensure_ascii=False, indent=2).encode())
 
 
 @dataclass(frozen=True)
@@ -122,7 +133,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> Settings:
-        state = Path(os.environ.get("ISDS_STATE_DIR", Path.home() / ".isds-mcp")).expanduser()
+        state = Path(os.environ.get("ISDS_STATE_DIR") or Path.home() / ".isds-mcp").expanduser().resolve()
         default_env = Environment(os.environ.get("ISDS_ENV", "test").lower())
         profiles: dict[str, Profile] = {}
 
@@ -132,9 +143,15 @@ class Settings:
                 raise RuntimeError(f"Neplatný profil '{name}' v {profiles_path(state)}")
             profiles[name] = Profile(name, Environment(p.get("environment", "test")), p["method"], "keychain")
 
-        if os.environ.get("ISDS_USERNAME") and "default" not in profiles:
+        env_ok = _flag("ISDS_ALLOW_ENV_SECRETS")
+        _capture_env_secrets()
+        if not env_ok and (os.environ.get("ISDS_USERNAME") or os.environ.get("ISDS_PROFILES") or _ENV_SECRETS):
+            print("isds-mcp: přihlašovací údaje v proměnných prostředí ignoruji; uložte je do klíčenky příkazem "
+                  "isds-mcp setup (nebo nastavte ISDS_ALLOW_ENV_SECRETS=true).", file=sys.stderr)
+        if env_ok and os.environ.get("ISDS_USERNAME") and "default" not in profiles:
             profiles["default"] = Profile("default", default_env, "password", "env")
-        for name in filter(None, (x.strip().lower() for x in os.environ.get("ISDS_PROFILES", "").split(","))):
+        env_profiles = os.environ.get("ISDS_PROFILES", "") if env_ok else ""
+        for name in filter(None, (x.strip().lower() for x in env_profiles.split(","))):
             if not NAME_RE.fullmatch(name):
                 raise RuntimeError(f"Neplatný název profilu '{name}'")
             if name in profiles:
@@ -145,18 +162,22 @@ class Settings:
             profiles[name] = Profile(name, env, "password", "env")
 
         roots = tuple(Path(p).expanduser().resolve() for p in
-                      os.environ.get("ISDS_FILE_ROOTS", os.getcwd()).split(os.pathsep) if p)
+                      os.environ.get("ISDS_FILE_ROOTS", "").split(os.pathsep) if p.strip())
+        home = Path.home().resolve()
+        for r in roots:
+            if r == home or r.parent == r or state.is_relative_to(r):
+                raise RuntimeError(f"ISDS_FILE_ROOTS nesmí být {r}: zvolte konkrétní pracovní složku s podáními.")
         default = os.environ.get("ISDS_DEFAULT_PROFILE") or data.get("default") or next(iter(profiles), "default")
         return cls(
             profiles=profiles,
             default_profile=default,
             allow_send=_flag("ISDS_ALLOW_SEND"),
-            max_batch=int(os.environ.get("ISDS_MAX_BATCH", "25")),
-            batch_delay_s=float(os.environ.get("ISDS_BATCH_DELAY", "1.0")),
+            max_batch=max(1, min(int(os.environ.get("ISDS_MAX_BATCH", "25")), 500)),
+            batch_delay_s=max(0.0, min(float(os.environ.get("ISDS_BATCH_DELAY", "1.0")), 60.0)),
             file_roots=roots,
             download_dir=Path(os.environ.get("ISDS_DOWNLOAD_DIR", state / "downloads")).expanduser().resolve(),
             state_dir=state,
-            mobile_key_timeout_s=float(os.environ.get("ISDS_MOBILE_KEY_TIMEOUT", "120")),
+            mobile_key_timeout_s=max(10.0, min(float(os.environ.get("ISDS_MOBILE_KEY_TIMEOUT", "120")), 600.0)),
         )
 
     def profile(self, name: str | None) -> Profile:
@@ -168,7 +189,12 @@ class Settings:
         return self.profiles[key]
 
     def check_path(self, path: str) -> Path:
+        if not self.file_roots:
+            raise PermissionError("Přílohy nelze číst: uživatel musí nastavit ISDS_FILE_ROOTS na složku s podáními.")
         p = Path(path).expanduser().resolve()
+        if p.is_relative_to(self.state_dir) or any(part in _SENSITIVE_PARTS or part.startswith(".env")
+                                                   for part in p.parts):
+            raise PermissionError(f"Soubor {p} leží v chráněné složce a nelze ho přiložit.")
         if not any(p == r or r in p.parents for r in self.file_roots):
             raise PermissionError(
                 f"Soubor {p} leží mimo povolené složky ({', '.join(map(str, self.file_roots))}). Rozšiřte ISDS_FILE_ROOTS."

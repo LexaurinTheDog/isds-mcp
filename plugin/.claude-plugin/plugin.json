@@ -1,6 +1,6 @@
 {
   "name": "isds-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Skill that teaches Claude to work safely with Czech data boxes (ISDS, datové schránky) through the isds-mcp server: legal effects of delivery, two-step sending, recipient lookup and batch sends.",
   "author": {
     "name": "Vojtěch Říha"

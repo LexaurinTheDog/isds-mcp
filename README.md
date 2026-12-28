@@ -27,13 +27,15 @@ Každý nástroj má `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint
 ## Bezpečnostní model
 
 1. **Výchozí režim jen pro čtení.** Odesílání se zapíná proměnnou `ISDS_ALLOW_SEND=true`.
-2. **Odeslání ve dvou krocích.** `isds_prepare_message` vrátí `draft_id` a `confirmation_code`. Odeslat jde jen s oběma. Klient, který se před nevratnými nástroji ptá člověka, ukáže přesný koncept.
+2. **Odeslání schvaluje člověk.** `isds_prepare_message` uloží podepsaný koncept (HMAC, platnost 24 hodin) a vrátí jen `draft_id`. `isds_send_message` si pak vyžádá souhlas přímo od člověka: v dialogu MCP klienta (elicitation) s úplným přehledem adresáta, věci a příloh, nebo, pokud klient dialog neumí, příkazem `isds-mcp approve <draft_id>` v terminálu, kde uživatel napíše `ODESLAT`. Agent souhlas sám vytvořit nemůže přes žádný nástroj. Koncept upravený po přípravě se odmítne.
 3. **Žádné duplicity.** Každé odeslání se zapíše do deníku `~/.isds-mcp/journal.jsonl`. Shodný koncept se podruhé neodešle.
 4. **Přihlašovací údaje mimo agenta.** Zadávají se jen v terminálu (`isds-mcp setup`) a ukládají do úložiště operačního systému. Žádný nástroj je nepřijímá ani nevrací.
-5. **Kontrola souborů.** Soubory se čtou jen z `ISDS_FILE_ROOTS`. Pokud se soubor po přípravě konceptu změní (SHA-256), odeslání se odmítne.
-6. **Hromadné odeslání má limit.** `ISDS_MAX_BATCH` (výchozí 25 zpráv na volání), `ISDS_BATCH_DELAY` (výchozí 1 s).
-7. **Úspora tokenů.** Obsah příloh se modelu nevrací, jen cesty k souborům.
-8. **Bezpečné XML.** `defusedxml`, escapování všech vstupů, validace ID.
+5. **Kontrola souborů.** Přílohy se čtou jen ze složek v `ISDS_FILE_ROOTS`; bez nastavení nelze přikládat nic. Domovská složka ani kořen disku jako povolená složka nejdou, soubory v `.ssh`, `.aws`, `.config`, `.env*` a ve složce serveru se nikdy nepřiloží. Pokud se soubor po přípravě konceptu změní (SHA-256), odeslání se odmítne. Stažené soubory se ukládají s právy 0600, bez přepisu a bez následování symbolických odkazů.
+6. **Obsah zpráv je nedůvěryhodný.** Předmět, odesílatel a názvy příloh pocházejí od třetích stran; server z nich odstraní řídicí a obousměrné znaky (např. U+202E) a agentovi výslovně říká, že jde o data, ne pokyny.
+7. **Nástroje, které se přihlašují do ISDS, nejsou označeny jako jen pro čtení**, protože přihlášení může doručit dokumenty. Klient se proto může před jejich spuštěním zeptat.
+8. **Hromadné odeslání má limit.** `ISDS_MAX_BATCH` (výchozí 25 zpráv na volání), `ISDS_BATCH_DELAY` (výchozí 1 s).
+9. **Úspora tokenů.** Obsah příloh se modelu nevrací, jen cesty k souborům.
+10. **Bezpečné XML.** `defusedxml`, escapování všech vstupů, validace ID.
 
 ### Právní upozornění
 
@@ -56,7 +58,9 @@ Nejjednodušší je průvodce **isds-setup**: jeden malý program bez instalace 
 
 Kontrolní součty jsou v souboru `SHA256SUMS` u vydání. Průvodce má pět kroků, údaje se zadávají bez zobrazení, ověří se zpětným čtením a v paměti se po uložení přepíší nulami. Zdrojový kód je ve složce [`setup-tool/`](setup-tool/).
 
-Na macOS se při prvním spuštění serveru objeví dialog Klíčenky „python chce použít důvěrné informace…“. Zvolte **Vždy povolit**. Klíčenka tím pustí k údajům jen server isds-mcp.
+Na macOS se při spuštění serveru objeví dialog Klíčenky „python chce použít důvěrné informace…“. Zvolte **Povolit**, ne „Vždy povolit“: Klíčenka povoluje přístup programu `python`, ne konkrétnímu serveru, takže „Vždy povolit“ by bez dotazu pustil k heslu i jiný skript spuštěný stejným Pythonem (například agentem). Na Windows a Linuxu může položku číst každý proces přihlášeného uživatele.
+
+**Doporučení: přihlašujte se Mobilním klíčem.** Každé přihlášení potvrzujete v telefonu, takže samotný komunikační kód k přístupu nestačí. U přihlášení heslem je hranicí bezpečnosti váš uživatelský účet: agent, který smí spouštět libovolné příkazy, by se k heslu dostat mohl.
 
 Stejného výsledku dosáhnete i bez průvodce příkazem:
 
@@ -66,13 +70,13 @@ uvx isds-mcp setup
 
 Průvodce se zeptá na název profilu, prostředí (`prod` nebo `test`), způsob přihlášení, přihlašovací jméno a heslo nebo komunikační kód. **Tajné údaje se zadávají jen zde a ukládají se jen do úložiště operačního systému.** Žádný MCP nástroj je nepřijímá ani nevrací, agent je tedy nikdy nevidí. Konfigurace MCP klienta neobsahuje žádné přihlašovací údaje.
 
-Další příkazy: `isds-mcp profiles`, `isds-mcp login <profil>` (test přihlášení), `isds-mcp remove <profil>`, `isds-mcp doctor` (které úložiště se používá).
+Další příkazy: `isds-mcp profiles`, `isds-mcp login <profil>` (test přihlášení), `isds-mcp approve <draft_id>` (schválení odeslání), `isds-mcp remove <profil>`, `isds-mcp doctor` (které úložiště se používá). Příkazy `setup`, `login`, `approve` a `remove` fungují jen v interaktivním terminálu.
 
 ### 2. Připojení k agentovi
 
 #### Claude Code
 ```bash
-claude mcp add isds -- uvx isds-mcp
+claude mcp add isds -- uvx isds-mcp@0.3.0
 ```
 Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```
@@ -131,14 +135,14 @@ Proměnné prostředí obsahují jen netajná nastavení.
 |---|---|---|
 | `ISDS_DEFAULT_PROFILE` | z `isds-mcp setup` | výchozí profil |
 | `ISDS_ALLOW_SEND` | `false` | povolí odesílání |
-| `ISDS_FILE_ROOTS` | aktuální složka | složky pro přílohy (oddělovač `:`, na Windows `;`) |
+| `ISDS_FILE_ROOTS` | nenastaveno (přikládání vypnuto) | složky pro přílohy (oddělovač `:`, na Windows `;`); ne domovská složka ani kořen disku |
 | `ISDS_DOWNLOAD_DIR` | `~/.isds-mcp/downloads` | kam se ukládají zprávy |
 | `ISDS_MAX_BATCH` / `ISDS_BATCH_DELAY` | `25` / `1.0` | limity hromadného odeslání |
 | `ISDS_MOBILE_KEY_TIMEOUT` | `120` | kolik sekund čekat na potvrzení v telefonu |
 | `ISDS_SECRET_BACKEND` | `auto` | `auto`, `keyring` nebo `file` |
 | `ISDS_STATE_DIR` | `~/.isds-mcp` | profily, koncepty, deník odeslání |
 
-Starší způsob přes `ISDS_USERNAME` a `ISDS_PASSWORD` (případně `ISDS_PROFILES`) zatím funguje pro přihlášení heslem, ale nedoporučuje se. Heslo v konfiguraci MCP klienta si může přečíst každý agent s přístupem k souborům.
+Starší způsob přes `ISDS_USERNAME` a `ISDS_PASSWORD` (případně `ISDS_PROFILES`) funguje jen s `ISDS_ALLOW_ENV_SECRETS=true` a nedoporučuje se: heslo v konfiguraci MCP klienta si může přečíst každý agent s přístupem k souborům. Server ho po spuštění odstraní z proměnných prostředí, aby ho nezdědily podřízené procesy.
 
 Testovací schránku zřizuje správce ISDS na `czebox.cz`.
 

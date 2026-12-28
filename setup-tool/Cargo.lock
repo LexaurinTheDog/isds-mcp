@@ -538,9 +538,10 @@ dependencies = [
 
 [[package]]
 name = "isds-setup"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "keyring",
+ "libc",
  "rpassword",
  "serde_json",
  "zeroize",

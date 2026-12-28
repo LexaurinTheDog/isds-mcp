@@ -1,15 +1,16 @@
 //! Secret store shared by the isds-setup wizard and the interop test.
 //! Layout matches src/isds_mcp/secrets.py: service "isds-mcp:<key>", account "isds-mcp".
 
-#[cfg(unix)]
 use std::fs;
-#[cfg(unix)]
 use std::io::Write;
+use std::path::Path;
 #[cfg(unix)]
 use std::path::PathBuf;
 
 #[cfg(unix)]
 use serde_json::{Map, Value};
+#[cfg(unix)]
+use zeroize::Zeroize;
 use zeroize::Zeroizing;
 
 pub const SERVICE: &str = "isds-mcp";
@@ -75,13 +76,60 @@ impl Store {
     }
 }
 
+/// Atomically write `data` to `p` with mode 0600: random temp name, O_EXCL + O_NOFOLLOW, fsync, rename.
+pub fn write_private(p: &Path, data: &[u8]) -> Result<(), String> {
+    let dir = p.parent().ok_or("neplatná cesta")?;
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::symlink_metadata(dir).map_err(|e| e.to_string())?.file_type().is_symlink() {
+            return Err(format!("{} je symbolický odkaz, odmítám ho použít.", dir.display()));
+        }
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("soubor");
+    let tmp = dir.join(format!(".{name}.{}.{nonce}.tmp", std::process::id()));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    let res = (|| {
+        let mut f = opts.open(&tmp).map_err(|e| e.to_string())?;
+        f.write_all(data).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+        fs::rename(&tmp, p).map_err(|e| e.to_string())
+    })();
+    if res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    res
+}
+
 #[cfg(unix)]
 pub fn file_load(p: &PathBuf) -> Result<Map<String, Value>, String> {
-    use std::os::unix::fs::MetadataExt;
-    if !p.exists() {
-        return Ok(Map::new());
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let mut f = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(p)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
+        Err(_) => return Err(format!("{} nelze bezpečně otevřít (symbolický odkaz?).", p.display())),
+    };
+    let md = f.metadata().map_err(|e| e.to_string())?;
+    if !md.is_file() {
+        return Err(format!("{} není běžný soubor.", p.display()));
     }
-    let md = fs::metadata(p).map_err(|e| e.to_string())?;
     if md.mode() & 0o077 != 0 {
         return Err(format!(
             "{} je čitelný i pro jiné uživatele. Opravte: chmod 600 {}",
@@ -89,30 +137,26 @@ pub fn file_load(p: &PathBuf) -> Result<Map<String, Value>, String> {
             p.display()
         ));
     }
-    let txt = fs::read_to_string(p).map_err(|e| e.to_string())?;
+    // SAFETY: getuid has no preconditions and cannot fail.
+    if md.uid() != unsafe { libc::getuid() } {
+        return Err(format!("{} nepatří aktuálnímu uživateli.", p.display()));
+    }
+    let mut txt = Zeroizing::new(String::new());
+    f.read_to_string(&mut txt).map_err(|e| e.to_string())?;
     serde_json::from_str(&txt).map_err(|e| e.to_string())
 }
 
 #[cfg(unix)]
 pub fn file_set(p: &PathBuf, key: &str, value: &str) -> Result<(), String> {
-    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let mut m = file_load(p)?;
     m.insert(key.to_string(), Value::String(value.to_string()));
-    let dir = p.parent().unwrap();
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-    let tmp = p.with_extension("tmp");
     let data = Zeroizing::new(serde_json::to_vec(&m).map_err(|e| e.to_string())?);
-    let mut f = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .map_err(|e| e.to_string())?;
-    f.write_all(&data).map_err(|e| e.to_string())?;
-    f.sync_all().ok();
-    fs::rename(&tmp, p).map_err(|e| e.to_string())
+    for v in m.values_mut() {
+        if let Value::String(s) = v {
+            s.zeroize();
+        }
+    }
+    write_private(p, &data)
 }
 
 #[allow(dead_code)] // used by examples/interop.rs

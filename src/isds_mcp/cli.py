@@ -15,6 +15,8 @@ from .config import NAME_RE, Settings, keychain_delete, keychain_set, load_profi
 
 def _ask(prompt: str, default: str | None = None, choices: tuple[str, ...] | None = None) -> str:
     hint = f" [{default}]" if default else ""
+    if default == "" and choices is None:
+        return input(f"{prompt}: ").strip()
     while True:
         v = input(f"{prompt}{hint}: ").strip() or (default or "")
         if v and (not choices or v in choices):
@@ -69,6 +71,7 @@ def setup() -> int:
 
 
 def login(name: str) -> int:
+    _require_tty()
     s = Settings.from_env()
     p = s.profile(name)
     try:
@@ -101,6 +104,9 @@ def profiles() -> int:
 
 
 def remove(name: str) -> int:
+    _require_tty()
+    if _ask(f"Opravdu smazat profil '{name}' i jeho údaje z klíčenky? (a/n)", "n", ("a", "n")) != "a":
+        return 1
     s = Settings.from_env()
     data = load_profile_file(s.state_dir)
     data["profiles"].pop(name, None)
@@ -110,6 +116,30 @@ def remove(name: str) -> int:
     keychain_delete(name)
     print(f"Profil '{name}' i údaje v klíčence smazány.")
     return 0
+
+
+def approve(draft_ids: list[str]) -> int:
+    """Human approval of prepared drafts, typed by the user in a terminal (not an MCP tool)."""
+    _require_tty()
+    from . import server
+
+    rc = 0
+    for draft_id in draft_ids:
+        try:
+            d = server._load_draft(draft_id)
+        except (ValueError, PermissionError, FileNotFoundError, RuntimeError) as e:
+            print(f"{draft_id}: {e}", file=sys.stderr)
+            rc = 1
+            continue
+        print(f"\nKoncept {draft_id}\n" + server.describe_draft(d))
+        print("\nOdeslání datové zprávy je nevratný právní úkon.")
+        if _ask("Pro schválení napište ODESLAT", "", None) == "ODESLAT":
+            server.approve_draft(draft_id)
+            print("Schváleno. Agent teď může zprávu odeslat.")
+        else:
+            print("Neschváleno.")
+            rc = 1
+    return rc
 
 
 def doctor() -> int:
@@ -129,6 +159,8 @@ def run(argv: list[str]) -> int:
         return profiles()
     if cmd == "login" and len(args) == 1:
         return login(args[0])
+    if cmd == "approve" and args:
+        return approve(args)
     if cmd == "remove" and len(args) == 1:
         return remove(args[0])
     if cmd == "set-password":

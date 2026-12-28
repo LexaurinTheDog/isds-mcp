@@ -1,4 +1,4 @@
-FROM httpd:2.4.68-alpine@sha256:1b766f17b84026429b7cb243317b142921b24432336e798bc881c43f45ed9567
+FROM httpd:2.4.72-alpine@sha256:5f1037c652aeef1cba075073b478cccb3427c3926acf939f838f3eba33425b34
 
 RUN rm -rf /usr/local/apache2/htdocs \
     && mkdir -p /usr/local/apache2/htdocs \

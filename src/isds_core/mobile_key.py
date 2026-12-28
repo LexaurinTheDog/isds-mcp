@@ -71,7 +71,7 @@ def login(username: str, communication_code: str, environment: Environment | str
     env = Environment(environment)
     base = PORTAL_HOSTS[env]
     http = httpx.Client(base_url=base, timeout=30, follow_redirects=False, transport=transport,
-                        headers={"User-Agent": USER_AGENT})
+                        headers={"User-Agent": USER_AGENT}, trust_env=False)
     try:
         params = _login_params(base, app_name)
         r = http.post("/as/processLogin", params=params, auth=(username, communication_code))
@@ -93,14 +93,19 @@ def login(username: str, communication_code: str, environment: Environment | str
                 raise IsdsAuthError("Mobilní klíč: požadavek na přihlášení vypršel. Zkuste to znovu.")
             if state == "-1" or s.status_code >= 400:
                 raise IsdsAuthError("Mobilní klíč: ISDS požadavek nerozpoznal. Zkuste přihlášení znovu.")
+            if state not in ("0", "1", ""):
+                raise IsdsAuthError("Mobilní klíč: ISDS vrátil neočekávaný stav přihlášení.")
             if time.monotonic() > deadline:
                 raise IsdsAuthError("Mobilní klíč: přihlášení nebylo potvrzeno včas.")
             time.sleep(poll_s)
         r = http.post("/as/processLogin", params=params, auth=(username, communication_code))
         if SESSION_COOKIE not in http.cookies:
             raise IsdsAuthError(f"Mobilní klíč: ISDS po potvrzení nevrátil {SESSION_COOKIE} (HTTP {r.status_code}).")
-        http.auth = None  # from now on only the cookie authenticates
+        http.cookies.delete("S-COOKIE")  # from now on only the session cookie authenticates
         return MobileKeySession(environment=env, http=http)
+    except httpx.HTTPError as e:
+        http.close()
+        raise IsdsHttpError(0, f"Mobilní klíč: spojení s ISDS selhalo ({e.__class__.__name__})") from e
     except Exception:
         http.close()
         raise

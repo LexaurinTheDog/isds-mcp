@@ -19,7 +19,7 @@ from .models import Attachment, BoxInfo, DeliveryEvent, Message, MessageSummary,
 
 
 def quoteattr(v: str) -> str:
-    return '"' + escape(v, {'"': "&quot;"}) + '"'
+    return '"' + escape(_XML_ILLEGAL.sub("", v), {'"': "&quot;"}) + '"'
 
 
 NS = "http://isds.czechpoint.cz/v20"
@@ -30,6 +30,17 @@ DM_ID_RE = re.compile(r"^[0-9]{1,20}$")
 # Per ISDS spec the total size of one message is limited; most boxes accept 20 MB,
 # OVM recipients up to 50 MB (verify the current limit in the Provozní řád).
 DEFAULT_MAX_MESSAGE_BYTES = 20 * 1024 * 1024
+MAX_RESPONSE_BYTES = 80 * 1024 * 1024  # base64 of the largest message + envelope
+_XML_ILLEGAL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _b64(text: str | None) -> bytes:
+    return base64.b64decode((text or "").replace("\n", "").replace("\r", "").replace(" ", ""), validate=True)
+
+
+def _short(text: str | None, limit: int = 300) -> str:
+    t = _XML_ILLEGAL.sub("", (text or "").strip())
+    return t if len(t) <= limit else t[:limit] + "…"
 
 
 class Environment(enum.StrEnum):
@@ -79,7 +90,7 @@ def _el(tag: str, value) -> str:
         return ""
     if isinstance(value, bool):
         value = "true" if value else "false"
-    return f"<v20:{tag}>{escape(str(value))}</v20:{tag}>"
+    return f"<v20:{tag}>{escape(_XML_ILLEGAL.sub('', str(value)))}</v20:{tag}>"
 
 
 def validate_box_id(box_id: str) -> str:
@@ -121,7 +132,8 @@ class IsdsClient:
                 raise ValueError("Chybí přihlašovací jméno nebo heslo.")
             self._http = httpx.Client(
                 base_url=self.environment.base_url, auth=(username, password), timeout=timeout,
-                transport=transport, headers={"User-Agent": USER_AGENT},
+                transport=transport, headers={"User-Agent": USER_AGENT}, trust_env=False,
+                follow_redirects=False,
             )
 
     @classmethod
@@ -148,8 +160,14 @@ class IsdsClient:
             "</soapenv:Body></soapenv:Envelope>"
         )
         try:
-            r = self._http.post(self._prefix + SERVICE_PATHS[service], content=envelope.encode("utf-8"),
-                                headers={"Content-Type": "text/xml; charset=utf-8"})
+            with self._http.stream("POST", self._prefix + SERVICE_PATHS[service], content=envelope.encode("utf-8"),
+                                   headers={"Content-Type": "text/xml; charset=utf-8"}) as r:
+                buf = bytearray()
+                for chunk in r.iter_bytes():
+                    buf += chunk
+                    if len(buf) > MAX_RESPONSE_BYTES:
+                        raise IsdsHttpError(r.status_code, f"{operation}: odpověď ISDS je příliš velká")
+                content = bytes(buf)
         except httpx.HTTPError as e:
             raise IsdsHttpError(0, f"{operation}: spojení s ISDS selhalo ({e.__class__.__name__})") from e
         if r.status_code == 401 or (self._prefix and r.status_code in (301, 302, 303)):
@@ -159,7 +177,7 @@ class IsdsClient:
         if r.status_code != 200:
             raise IsdsHttpError(r.status_code, operation)
         try:
-            root = ET.fromstring(r.content)
+            root = ET.fromstring(content, forbid_dtd=True)
         except Exception as e:
             raise IsdsHttpError(r.status_code, f"{operation}: neplatná nebo nebezpečná XML odpověď") from e
         body = root.find(f"{{{SOAP_NS}}}Body")
@@ -167,7 +185,7 @@ class IsdsClient:
             raise IsdsHttpError(r.status_code, f"{operation}: odpověď bez SOAP Body")
         fault = body.find(f"{{{SOAP_NS}}}Fault")
         if fault is not None:
-            raise IsdsStatusError("SOAP", (fault.findtext("faultstring") or "").strip(), operation)
+            raise IsdsStatusError("SOAP", _short(fault.findtext("faultstring")), operation)
         return body
 
     def _call_checked(self, service: str, operation: str, body_xml: str = "", ok_codes: tuple[str, ...] = ("0000",)):
@@ -176,8 +194,8 @@ class IsdsClient:
         msg = body.findtext(f".//{_q('dmStatusMessage')}") or body.findtext(f".//{_q('dbStatusMessage')}")
         if code and code not in ok_codes:
             if code == "0001" or "authentic" in (msg or "").lower():
-                raise IsdsAuthError(f"Autentizace selhala: {msg}")
-            raise IsdsStatusError(code, msg, operation)
+                raise IsdsAuthError(f"Autentizace selhala: {_short(msg)}")
+            raise IsdsStatusError(code, _short(msg), operation)
         return body, code
 
     # ------------------------------------------------------------------ parsing
@@ -239,7 +257,7 @@ class IsdsClient:
         summary.dm_id = summary.dm_id or dm_id
         files = []
         for f in returned.iter(_q("dmFile")):
-            raw = base64.b64decode(_text(f, "dmEncodedContent") or "")
+            raw = _b64(_text(f, "dmEncodedContent"))
             files.append(Attachment(
                 filename=f.get("dmFileDescr") or f"priloha_{len(files) + 1}",
                 mime_type=f.get("dmMimeType"),
@@ -261,7 +279,7 @@ class IsdsClient:
         dm_id = validate_dm_id(dm_id)
         op = "SignedSentMessageDownload" if sent else "SignedMessageDownload"
         body, _ = self._call_checked("operations", op, _el("dmID", dm_id))
-        return base64.b64decode(body.findtext(f".//{_q('dmSignature')}") or "")
+        return _b64(body.findtext(f".//{_q('dmSignature')}"))
 
     def delivery_info(self, dm_id: str) -> list[DeliveryEvent]:
         dm_id = validate_dm_id(dm_id)
@@ -273,7 +291,7 @@ class IsdsClient:
         """Signed delivery receipt (doručenka) as ZFO."""
         dm_id = validate_dm_id(dm_id)
         body, _ = self._call_checked("info", "GetSignedDeliveryInfo", _el("dmID", dm_id))
-        return base64.b64decode(body.findtext(f".//{_q('dmSignature')}") or "")
+        return _b64(body.findtext(f".//{_q('dmSignature')}"))
 
     def mark_as_downloaded(self, dm_id: str) -> None:
         dm_id = validate_dm_id(dm_id)

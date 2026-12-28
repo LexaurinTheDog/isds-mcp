@@ -7,5 +7,12 @@ Design notes:
 - Mobilní klíč session cookies are kept in server memory only and invalidated on `isds_logout`.
 - XML responses are parsed with `defusedxml` (no DTDs, no external entities).
 - All user input placed into SOAP requests is XML-escaped and validated (box ID, message ID, IČO).
-- File access is restricted to `ISDS_FILE_ROOTS` (read) and `ISDS_DOWNLOAD_DIR` (write).
-- Sending is disabled unless `ISDS_ALLOW_SEND=true` and always requires a prepared draft plus its confirmation code. A draft whose files changed after preparation is refused.
+- File access is restricted to `ISDS_FILE_ROOTS` (read; empty by default, `$HOME` and filesystem roots refused, dot-directories such as `.ssh`/`.aws`/`.config`, `.env*` files and the server state dir always denied) and `ISDS_DOWNLOAD_DIR` (write: 0700/0600, `O_EXCL|O_NOFOLLOW`, no overwrite).
+- Sending is disabled unless `ISDS_ALLOW_SEND=true`. Drafts are HMAC-signed with a per-install key, expire after 24 h and are re-verified at send time. Every send needs a human approval that no MCP tool can produce: an MCP elicitation dialog showing the full draft, or `isds-mcp approve <draft_id>` typed in an interactive terminal. Approvals are bound to one draft fingerprint; sending is serialised with a file lock and journaled.
+- Sender-controlled ISDS fields are stripped of control and bidi characters and length-capped; server instructions tell the model that message content is data, not instructions.
+- Tools that log in to ISDS are not annotated read-only, because a login can deliver documents (zákon č. 300/2008 Sb., § 17 odst. 3).
+- HTTP clients use `trust_env=False` (no proxy/CA/netrc from the environment), no redirects, TLS verification, bounded response size and strict base64.
+- Legacy environment passwords are accepted only with `ISDS_ALLOW_ENV_SECRETS=true` and are removed from the process environment at startup.
+- CI pins every action to a commit SHA, uses locked dependencies (`uv.lock`, `Cargo.lock`), runs `pip-audit`, and release binaries carry GitHub build-provenance attestations.
+
+Known limitation (trust boundary): a coding agent usually runs as the same OS user. A process that can execute arbitrary code as that user can read OS keychain items it was allowed to read, files in `~/.isds-mcp`, and could drive a terminal. The safeguards above stop misuse through MCP tools and prompt injection; they are not a sandbox. Prefer Mobilní klíč profiles (each login is confirmed on the phone), answer the macOS Keychain prompt with "Allow" rather than "Always Allow", and run untrusted agents in a sandbox without access to your home directory.

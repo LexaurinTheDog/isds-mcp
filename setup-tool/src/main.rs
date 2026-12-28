@@ -12,7 +12,7 @@ use std::env;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 mod store;
 
@@ -22,7 +22,9 @@ use zeroize::Zeroizing;
 
 fn state_dir() -> PathBuf {
     if let Ok(d) = env::var("ISDS_STATE_DIR") {
-        return PathBuf::from(d);
+        if !d.trim().is_empty() {
+            return PathBuf::from(d);
+        }
     }
     let home = env::var_os("HOME")
         .or_else(|| env::var_os("USERPROFILE"))
@@ -94,14 +96,7 @@ fn save_profile(
         data["default"] = json!(name);
     }
     let txt = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, txt).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
-    }
-    fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    store::write_private(&path, txt.as_bytes())?;
     Ok(path)
 }
 
@@ -253,27 +248,14 @@ fn main() -> ExitCode {
         println!("  Serveru nastavte ISDS_SECRET_BACKEND=file.");
     }
 
-    if ask(
-        "\n  Vyzkoušet přihlášení hned? (a/n)",
-        Some("a"),
-        &["a", "n"],
-    ) == "a"
-    {
-        if method == "mobile_key" {
-            println!(
-                "  Za chvíli přijde notifikace do aplikace Mobilní klíč eGovernmentu, potvrďte ji."
-            );
-        }
-        let status = Command::new("uvx")
-            .args(["isds-mcp", "login", &name])
-            .status();
-        match status {
-            Ok(s) if s.success() => {}
-            Ok(_) => return ExitCode::FAILURE,
-            Err(_) => println!("  Nástroj uvx nenalezen. Přihlášení vyzkoušíte příkazem: uvx isds-mcp login {name}"),
-        }
+    // No child process is started here: running `uvx` from the download folder could pick up a planted
+    // binary (Windows searches the current directory first) right after the credentials were stored.
+    let ver = env!("CARGO_PKG_VERSION");
+    println!("\n  Přihlášení vyzkoušíte v terminálu příkazem: uvx isds-mcp@{ver} login {name}");
+    if method == "mobile_key" {
+        println!("  Poté potvrďte notifikaci v aplikaci Mobilní klíč eGovernmentu.");
     }
-    println!("\n  Další krok: připojte server k agentovi, např. `claude mcp add isds -- uvx isds-mcp`.\n");
+    println!("\n  Další krok: připojte server k agentovi, např. `claude mcp add isds -- uvx isds-mcp@{ver}`.\n");
     ExitCode::SUCCESS
 }
 
