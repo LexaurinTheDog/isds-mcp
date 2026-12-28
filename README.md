@@ -76,7 +76,7 @@ Další příkazy: `isds-mcp profiles`, `isds-mcp login <profil>` (test přihlá
 
 #### Claude Code
 ```bash
-claude mcp add isds -- uvx isds-mcp@0.4.1
+claude mcp add isds -- uvx isds-mcp@0.4.2
 ```
 Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```
@@ -87,7 +87,7 @@ Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```toml
 [mcp_servers.isds]
 command = "uvx"
-args = ["isds-mcp@0.4.1"]
+args = ["isds-mcp@0.4.2"]
 ```
 
 #### Claude Desktop
@@ -95,7 +95,7 @@ Podrobný ověřený návod: [docs/claude-desktop.md](docs/claude-desktop.md). N
 
 #### Cursor, Gemini CLI, VS Code
 ```json
-{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.4.1"] } } }
+{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.4.2"] } } }
 ```
 
 ## Přihlášení
@@ -201,9 +201,9 @@ with IsdsClient("uzivatel", "heslo", "test") as c:
         print(m.dm_id, m.sender, m.subject, m.status_text)
 ```
 
-## Aktualizace z verze 0.4.1 a starších
+## Aktualizace z verze 0.4.2 a starších
 
-Při práci se zdrojovým kódem používejte server, příkazovou řádku a průvodce ze stejné revize. Ukázky s verzí 0.4.1 výše spouštějí vydanou verzi bez těchto změn. Před úpravou profilů ukončete starší servery. Původní profily lze načíst. Po novém uložení profilu už starší server nenajde jeho přihlašovací údaje. Při změně či odstranění profilu použijte stejné úložiště jako při jeho vytvoření. Změna úložiště nesmaže údaje z původního úložiště.
+Při práci se zdrojovým kódem používejte server, příkazovou řádku a průvodce ze stejné revize. Ukázky s verzí 0.4.2 výše spouštějí vydanou verzi bez těchto změn. Před úpravou profilů ukončete starší servery. Původní profily lze načíst. Po novém uložení profilu už starší server nenajde jeho přihlašovací údaje. Při změně či odstranění profilu použijte stejné úložiště jako při jeho vytvoření. Změna úložiště nesmaže údaje z původního úložiště.
 
 Staré koncepty připravte a schvalte znovu. U smíšené dávky se v dialogu zobrazí všechny zprávy včetně dříve schválených. Složky v `ISDS_FILE_ROOTS` musí při spuštění existovat. Používejte skutečné cesty bez odkazů, na Windows místní disk. Soubory s více pevnými odkazy nelze přikládat.
 
