@@ -2,6 +2,7 @@ import asyncio
 import importlib
 import json
 import os
+import time
 
 import pytest
 
@@ -519,3 +520,55 @@ def test_box_info_checks_rights_once(srv, monkeypatch):
     monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
     r = s.isds_get_box_info()
     assert r["status"] == "ok" and r["user"]["privileges"] == 20 and len(calls) == 1
+
+
+def test_send_does_not_block_event_loop(srv, monkeypatch):
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true")
+    s._settings = None
+
+    def slow(self, msg):
+        time.sleep(0.6)
+        return "4242424"
+    monkeypatch.setattr(s.IsdsClient, "send_message", slow)
+    d = prepare(s, tmp)
+    approve(s, d["draft_id"])
+    ticks = []
+
+    async def main():
+        async def heartbeat():
+            for _ in range(10):
+                ticks.append(time.monotonic())
+                await asyncio.sleep(0.05)
+        hb = asyncio.create_task(heartbeat())
+        r = await s.isds_send_message(d["draft_id"])
+        await hb
+        return r
+    r = asyncio.run(main())
+    assert r["status"] == "ok" and r["dm_id"] == "4242424"
+    assert len(ticks) == 10 and max(b - a for a, b in zip(ticks, ticks[1:], strict=False)) < 0.3
+
+
+def test_failed_draft_cleanup_still_reports_sent(srv, monkeypatch):
+    import pathlib
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true")
+    s._settings = None
+    calls = []
+    monkeypatch.setattr(s.IsdsClient, "send_message", lambda self, m: calls.append(m) or "5151515")
+    d = prepare(s, tmp)
+    approve(s, d["draft_id"])
+    real = pathlib.Path.unlink
+
+    def unlink(self, *a, **k):
+        if self.name == f"{d['draft_id']}.json":
+            raise PermissionError("locked")
+        return real(self, *a, **k)
+    monkeypatch.setattr(pathlib.Path, "unlink", unlink)
+    r = send(s, d["draft_id"])
+    assert r["status"] == "ok" and r["result"] == "sent" and r["dm_id"] == "5151515" and "warning" in r
+    assert len(calls) == 1
+    monkeypatch.setattr(pathlib.Path, "unlink", real)
+    approve(s, d["draft_id"])
+    again = send(s, d["draft_id"])
+    assert again.get("result") == "duplicate" and len(calls) == 1

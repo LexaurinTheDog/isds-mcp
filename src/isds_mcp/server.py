@@ -822,36 +822,46 @@ def _consume_approval(d: dict, consent: _Consent) -> None:
 
 @contextlib.contextmanager
 def _locked():
-    with _journal_lock:
-        lock = _journal().with_suffix(".lock")
-        if lock.is_symlink():
-            raise PermissionError(f"{lock} je symbolický odkaz.")
-        fd = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-        locked = False
-        try:
-            deadline = time.monotonic() + LOCK_TIMEOUT_S
-            while not locked:
-                try:
-                    if os.name == "nt":
-                        import msvcrt
-                        os.lseek(fd, 0, os.SEEK_SET)
-                        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                    else:
-                        import fcntl
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    locked = True
-                except OSError:
-                    if time.monotonic() > deadline:
-                        raise RuntimeError("Jiné odesílání stále probíhá. Zkuste to za chvíli znovu.") from None
-                    time.sleep(0.2)
-            yield
-        finally:
-            if locked and os.name == "nt":
-                import msvcrt
-                with contextlib.suppress(OSError):
+    # One time budget for both the in-process and the cross-process lock.
+    deadline = time.monotonic() + LOCK_TIMEOUT_S
+    if not _journal_lock.acquire(timeout=LOCK_TIMEOUT_S):
+        raise RuntimeError("Jiné odesílání stále probíhá. Zkuste to za chvíli znovu.")
+    try:
+        yield from _file_locked(deadline)
+    finally:
+        _journal_lock.release()
+
+
+def _file_locked(deadline: float):
+    """Cross-process lock on journal.lock (flock / msvcrt), polled until the shared deadline."""
+    lock = _journal().with_suffix(".lock")
+    if lock.is_symlink():
+        raise PermissionError(f"{lock} je symbolický odkaz.")
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    locked = False
+    try:
+        while not locked:
+            try:
+                if os.name == "nt":
+                    import msvcrt
                     os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
-            os.close(fd)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise RuntimeError("Jiné odesílání stále probíhá. Zkuste to za chvíli znovu.") from None
+                time.sleep(0.2)
+        yield
+    finally:
+        if locked and os.name == "nt":
+            import msvcrt
+            with contextlib.suppress(OSError):
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        os.close(fd)
 
 
 def _send_draft(d: dict, consent: _Consent) -> dict:
@@ -913,9 +923,20 @@ def _send_draft(d: dict, consent: _Consent) -> dict:
                 record("sent", dm_id=dm_id)
             except OSError as e:
                 raise _UnconfirmedSend() from e
-        with contextlib.suppress(FileNotFoundError):
-            (_drafts_dir() / f"{d['draft_id']}.json").unlink()
+        # The message is in ISDS and journalled as sent; cleanup must never turn that into an error.
+        try:
+            (_drafts_dir() / f"{d['draft_id']}.json").unlink(missing_ok=True)
+        except OSError as e:
+            return {"result": "sent", "dm_id": dm_id,
+                    "warning": f"Zpráva odešla, ale koncept se nepodařilo smazat ({type(e).__name__}). "
+                               "Deník brání jeho opětovnému odeslání."}
     return {"result": "sent", "dm_id": dm_id}
+
+
+async def _send_in_thread(d: dict, consent: _Consent) -> dict:
+    """Run the blocking transaction off the event loop. It is never abandoned on cancellation: once CreateMessage
+    may have started, the journal must be completed."""
+    return await anyio.to_thread.run_sync(_send_draft, d, consent)
 
 
 _DESTRUCTIVE = {"read_only_hint": False, "destructive_hint": True, "idempotent_hint": False, "open_world_hint": True}
@@ -944,9 +965,9 @@ async def isds_send_message(
     s = settings()
     if not s.allow_send:
         raise PermissionError("Odesílání je vypnuté. Uživatel ho musí povolit proměnnou ISDS_ALLOW_SEND=true.")
-    d = _load_draft(draft_id)
+    d = await anyio.to_thread.run_sync(_load_draft, draft_id)
     consent = _require_approval(approval, [d])
-    return _ok(draft_id=d["draft_id"], **_send_draft(d, consent))
+    return _ok(draft_id=d["draft_id"], **await _send_in_thread(d, consent))
 
 
 class DraftRef(BaseModel):
@@ -969,12 +990,12 @@ async def isds_send_batch(
     ids = list(dict.fromkeys(x.draft_id for x in drafts))
     if len(ids) > s.max_batch:
         raise ValueError(f"Dávka má {len(ids)} zpráv, limit je {s.max_batch} (ISDS_MAX_BATCH).")
-    loaded = [_load_draft(i) for i in ids]
+    loaded = await anyio.to_thread.run_sync(lambda: [_load_draft(i) for i in ids])
     consent = _require_approval(approval, loaded)
     results = []
     for i, d in enumerate(loaded):
         try:
-            results.append({"draft_id": d["draft_id"], **_send_draft(d, consent)})
+            results.append({"draft_id": d["draft_id"], **await _send_in_thread(d, consent)})
         except (IsdsError, ValueError, RuntimeError, PermissionError, FileNotFoundError) as e:
             state = "unknown" if isinstance(e, _UnconfirmedSend) else "failed"
             results.append({"draft_id": d["draft_id"], "result": state, "error": safety.clean_text(str(e))})
