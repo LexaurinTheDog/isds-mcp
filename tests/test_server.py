@@ -572,3 +572,75 @@ def test_failed_draft_cleanup_still_reports_sent(srv, monkeypatch):
     approve(s, d["draft_id"])
     again = send(s, d["draft_id"])
     assert again.get("result") == "duplicate" and len(calls) == 1
+
+
+def test_journal_index_is_incremental_and_rebuilds_on_rewrite(srv, monkeypatch):
+    s, _ = srv
+    j = s._journal()
+    rows = [{"transaction_id": f"t{i}", "fingerprint": f"f{i}", "result": "sent", "dm_id": str(i), "pad": "x" * 200}
+            for i in range(3)]
+    for r in rows:
+        s.safety.append_private(j, json.dumps(r) + "\n")
+    assert set(s._sent_index()) == {"t0", "t1", "t2"}
+    reads = []
+    real = s.safety.read_regular_from
+    monkeypatch.setattr(s.safety, "read_regular_from", lambda p, a, m: reads.append(a) or real(p, a, m))
+    s.safety.append_private(j, json.dumps({"transaction_id": "t9", "fingerprint": "f9", "result": "pending"}) + "\n")
+    idx = s._sent_index()
+    assert set(idx) == {"t0", "t1", "t2", "t9"} and reads[-1] > 0  # only the tail was read
+    s.safety.append_private(j, json.dumps({"transaction_id": "t9", "fingerprint": "f9", "result": "failed"}) + "\n")
+    assert "t9" not in s._sent_index()
+    # rewriting earlier lines with the same length must trigger a full rebuild
+    data = j.read_bytes().replace(b'"t0"', b'"tX"')
+    with open(j, "r+b") as fh:  # same inode, same size: only the periodic full re-parse notices
+        fh.write(data)
+    s._journal_cache["built"] -= s._JOURNAL_FULL_EVERY_S + 1
+    s.safety.append_private(j, json.dumps({"transaction_id": "t5", "fingerprint": "f5", "result": "sent"}) + "\n")
+    idx = s._sent_index()
+    assert "tX" in idx and "t0" not in idx and "t5" in idx
+    j.write_bytes(b"")  # truncation
+    assert s._sent_index() == {}
+
+
+def test_journal_index_handles_line_without_newline(srv):
+    s, _ = srv
+    j = s._journal()
+    j.write_text(json.dumps({"transaction_id": "a", "fingerprint": "a", "result": "sent"}))
+    assert "a" in s._sent_index() and "a" in s._sent_index()
+
+
+def test_password_profile_reuses_http_connection(srv, monkeypatch):
+    from isds_core import BoxInfo
+    s, _ = srv
+    s._close_http_pool()
+    made = []
+    real = s.IsdsClient.new_http
+    monkeypatch.setattr(s.IsdsClient, "new_http", staticmethod(lambda *a, **k: made.append(1) or real(*a, **k)))
+    from isds_core.models import UserInfo
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", 255))
+    for _ in range(3):
+        assert s.isds_get_box_info()["status"] == "ok"
+    assert len(made) == 1
+    monkeypatch.setenv("ISDS_PASSWORD", "changed")
+    s = importlib.reload(s)
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", 255))
+    assert s.isds_get_box_info()["status"] == "ok"
+    assert len(made) == 2
+    s._close_http_pool()
+
+
+def test_delivery_info_limited_profile_one_lookup(srv, monkeypatch):
+    from isds_core import BoxInfo
+    from isds_core.models import UserInfo
+    s, _ = srv
+    monkeypatch.setenv("ISDS_ACCESS", "send_sent")
+    s = importlib.reload(s)
+    calls = []
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("ENTRUSTED_USER", 28))
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+    monkeypatch.setattr(s.IsdsClient, "list_messages", lambda *a, **k: calls.append("list") or [])
+    monkeypatch.setattr(s.IsdsClient, "delivery_record", lambda self, i: calls.append("dr") or ("abc1234", []))
+    assert s.isds_get_delivery_info("1234567")["status"] == "ok"
+    assert calls == ["dr"]

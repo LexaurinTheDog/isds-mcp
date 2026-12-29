@@ -77,19 +77,6 @@ _STATUS_DELIVERED_TO_BOX = 4
 _PENDING_FILTER = 1 << _STATUS_DELIVERED_TO_BOX
 
 
-def _is_sent(c: IsdsClient, dm_id: str) -> bool:
-    # The local journal spans accounts and environments. Only the authenticated mailbox can attest direction.
-    offset = 1
-    while offset <= 5000:
-        batch = c.list_messages("sent", None, None, 1000, offset)
-        if any(m.dm_id == dm_id for m in batch):
-            return True
-        if len(batch) < 1000:
-            return False
-        offset += 1000
-    return False
-
-
 def _drop_session(name: str) -> bool:
     with _profile_lock:
         pending = _pending_logins.pop(name, None)
@@ -140,6 +127,43 @@ def _check_privileges(p, c: IsdsClient):
     return info
 
 
+# Reused HTTP connections for password profiles (saves a TCP+TLS handshake per call). The key covers the profile
+# revision and a hash of the credentials, so any change of profile or password yields a fresh connection.
+_HTTP_IDLE_S = 300.0
+_http_pool: dict[str, tuple] = {}
+_http_lock = threading.Lock()
+
+
+def _password_client(p) -> IsdsClient:
+    user, secret = p.username(), p.secret()
+    key = hashlib.sha256("\0".join((p.name, p.revision or "", p.environment.value, user or "", secret or ""))
+                         .encode()).hexdigest()
+    now = time.monotonic()
+    stale = []
+    with _http_lock:
+        for k, (_, used) in list(_http_pool.items()):
+            if now - used > _HTTP_IDLE_S or (k != f"{p.name}:{key}" and k.startswith(p.name + ":")):
+                stale.append(_http_pool.pop(k)[0])
+        name_key = f"{p.name}:{key}"
+        entry = _http_pool.get(name_key)
+        http = entry[0] if entry else IsdsClient.new_http(user, secret, p.environment)
+        _http_pool[name_key] = (http, now)
+    for old in stale:
+        with contextlib.suppress(Exception):
+            old.close()
+    return IsdsClient(environment=p.environment, http=http, owns_http=False)
+
+
+@atexit.register
+def _close_http_pool() -> None:
+    with _http_lock:
+        items = list(_http_pool.values())
+        _http_pool.clear()
+    for http, _ in items:
+        with contextlib.suppress(Exception):
+            http.close()
+
+
 @contextlib.contextmanager
 def _client(profile: str | None, need: str | None = None, *, expected_profile: Account | None = None):
     with _profile_lock:
@@ -156,7 +180,7 @@ def _client(profile: str | None, need: str | None = None, *, expected_profile: A
                 f"Profil '{p.name}' se přihlašuje Mobilním klíčem a není přihlášen. Zavolejte isds_login "
                 "a požádejte uživatele, aby přihlášení potvrdil v aplikaci Mobilní klíč eGovernmentu."
             )
-    client = IsdsClient.from_session(sess) if sess else IsdsClient(p.username(), p.secret(), p.environment)
+    client = IsdsClient.from_session(sess) if sess else _password_client(p)
     verified = False
     try:
         with client as c:
@@ -378,10 +402,11 @@ def isds_get_delivery_info(dm_id: DmId, save_zfo: bool = False, profile: Profile
     dm_id = validate_dm_id(dm_id)
     p = settings().profile(profile)
     with _client(profile, "read_sent", expected_profile=p) as c:
-        if not p.allows("read_received") and not _is_sent(c, dm_id):
-            raise PermissionError(f"Profil '{p.name}' smí zobrazit doručenku jen u odeslané zprávy; {dm_id} mezi "
-                                  "odeslanými zprávami (posledních 90 dní) není.")
-        events = c.delivery_info(dm_id)
+        sender, events = c.delivery_record(dm_id)
+        # GetDeliveryInfo does not serve documents; limited profiles may only see receipts of their own messages.
+        if not p.allows("read_received") and sender != _sender_id(c):
+            raise PermissionError(f"Profil '{p.name}' smí zobrazit doručenku jen u zprávy odeslané z této "
+                                  f"schránky; {dm_id} odeslaná z ní není.")
         path = None
         if save_zfo:
             path = _save(f"{dm_id}_dorucenka.zfo", c.signed_delivery_info(dm_id), dm_id)
@@ -498,26 +523,61 @@ def _journal() -> Path:
     return settings().state_dir / "journal.jsonl"
 
 
+JOURNAL_MAX_BYTES = 200_000_000
+_GUARD = 256  # bytes before the cached offset that must be unchanged for an incremental read
+_JOURNAL_FULL_EVERY_S = 30.0  # a full re-parse still catches edits further back than the guard
+_journal_cache: dict = {}
+
+
+def _apply_journal_line(out: dict, line: bytes) -> None:
+    try:
+        rec = json.loads(line)
+        key = rec.get("transaction_id") or rec["fingerprint"]
+        if rec["result"] in ("sent", "unknown", "pending"):
+            if out.get(key, {}).get("result") != "sent":
+                out[key] = rec
+        elif rec["result"] == "failed":
+            if out.get(key, {}).get("result") == "pending":
+                del out[key]
+        else:
+            raise ValueError("Invalid journal result")
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise PermissionError("Deník odeslání je poškozený. Před dalším odesláním ho zkontrolujte.") from e
+
+
 def _sent_index() -> dict[str, dict]:
+    """Index of journal records by transaction id, updated incrementally from appended bytes.
+
+    The cache is reused only for the same file (device, inode) that has not shrunk and whose bytes just before the
+    cached offset are unchanged; anything else (rotation, truncation, rewrite) triggers a full rebuild.
+    """
     j = _journal()
     if not j.exists():
+        _journal_cache.clear()
         return {}
-    out = {}
-    for line in safety.read_regular(j, 50_000_000).splitlines():
-        try:
-            rec = json.loads(line)
-            key = rec.get("transaction_id") or rec["fingerprint"]
-            if rec["result"] in ("sent", "unknown", "pending"):
-                if out.get(key, {}).get("result") != "sent":
-                    out[key] = rec
-            elif rec["result"] == "failed":
-                if out.get(key, {}).get("result") == "pending":
-                    del out[key]
-            else:
-                raise ValueError("Invalid journal result")
-        except (ValueError, KeyError, TypeError, AttributeError) as e:
-            raise PermissionError("Deník odeslání je poškozený. Před dalším odesláním ho zkontrolujte.") from e
-    return out
+    c = _journal_cache
+    start = max(0, c.get("offset", 0) - _GUARD) if c else 0
+    ident, size, data = safety.read_regular_from(j, start, JOURNAL_MAX_BYTES)
+    reuse = (c and c.get("path") == str(j) and c["ident"] == ident and size >= c["offset"]
+             and time.monotonic() - c["built"] < _JOURNAL_FULL_EVERY_S and data[:c["offset"] - start] == c["guard"])
+    if reuse:
+        index, offset, new = dict(c["index"]), c["offset"], data[c["offset"] - start:]
+    else:
+        if start:
+            ident, size, data = safety.read_regular_from(j, 0, JOURNAL_MAX_BYTES)
+        index, offset, new = {}, 0, data
+    complete = new.rfind(b"\n") + 1
+    for line in new[:complete].splitlines():
+        if line.strip():
+            _apply_journal_line(index, line)
+    offset += complete
+    guard_src = (data[:c["offset"] - start] + new[:complete]) if reuse else new[:complete]
+    _journal_cache.update(path=str(j), ident=ident, offset=offset, guard=guard_src[-_GUARD:] if offset else b"",
+                          index=dict(index), built=c["built"] if reuse else time.monotonic())
+    tail = new[complete:]
+    if tail.strip():  # a last line without newline is honoured but not cached
+        _apply_journal_line(index, tail)
+    return index
 
 
 def _transaction_id(d: dict) -> str:

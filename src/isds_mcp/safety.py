@@ -220,6 +220,30 @@ def read_regular(path: Path, max_bytes: int) -> bytes:
     return data
 
 
+def read_regular_from(path: Path, start: int, max_bytes: int) -> tuple[tuple[int, int], int, bytes]:
+    """Like read_regular, but return ((st_dev, st_ino), size, bytes from *start*); *max_bytes* caps the file size."""
+    if not _NOFOLLOW and path.is_symlink():
+        raise PermissionError(f"{path} je symbolický odkaz.")
+    fd = os.open(path, os.O_RDONLY | _NOFOLLOW | _BINARY)
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError(f"{path} není běžný soubor.")
+        try:
+            now = os.stat(path, follow_symlinks=False)
+        except OSError:
+            now = None
+        if now is None or (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
+            raise PermissionError(f"{path} se během otevírání změnil.")
+        if st.st_size > max_bytes:
+            raise ValueError(f"Soubor {path.name} má {st.st_size / 1048576:.1f} MB, limit je "
+                             f"{max_bytes / 1048576:.0f} MB.")
+        start = max(0, min(start, st.st_size))
+        f.seek(start)
+        data = f.read(st.st_size - start)
+    return (st.st_dev, st.st_ino), st.st_size, data
+
+
 # ------------------------------------------------------------------ filenames
 # Includes the superscript digits Windows also treats as device names (COM¹, LPT²...).
 _WIN_RESERVED = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]")

@@ -226,13 +226,19 @@ class IsdsClient:
         if http is not None:
             self._http = http
         else:
-            if not (username and password):
-                raise ValueError("Chybí přihlašovací jméno nebo heslo.")
-            self._http = httpx.Client(
-                base_url=self.environment.base_url, auth=(username, password), timeout=timeout,
-                transport=transport, headers={"User-Agent": USER_AGENT}, trust_env=False,
-                follow_redirects=False,
-            )
+            self._http = self.new_http(username, password, self.environment, timeout, transport)
+
+    @staticmethod
+    def new_http(username: str | None, password: str | None, environment: Environment | str,
+                 timeout: float = 60.0, transport: httpx.BaseTransport | None = None) -> httpx.Client:
+        """HTTP client for password login; can be shared by several IsdsClient(http=..., owns_http=False)."""
+        if not (username and password):
+            raise ValueError("Chybí přihlašovací jméno nebo heslo.")
+        return httpx.Client(
+            base_url=Environment(environment).base_url, auth=(username, password),
+            timeout=httpx.Timeout(timeout, connect=10.0, pool=10.0), transport=transport,
+            headers={"User-Agent": USER_AGENT}, trust_env=False, follow_redirects=False,
+        )
 
     @classmethod
     def from_session(cls, session) -> IsdsClient:
@@ -440,11 +446,16 @@ class IsdsClient:
         body, _ = self._call_checked("access", "GetPasswordInfo", "<v20:dbDummy/>")
         return body.findtext(f".//{_q('pswExpDate')}") or None
 
-    def delivery_info(self, dm_id: str) -> list[DeliveryEvent]:
+    def delivery_record(self, dm_id: str) -> tuple[str | None, list[DeliveryEvent]]:
+        """GetDeliveryInfo: (sender box id, events). Does not serve documents."""
         dm_id = validate_dm_id(dm_id)
         body, _ = self._call_checked("info", "GetDeliveryInfo", _el("dmID", dm_id))
-        return [DeliveryEvent(time=_text(ev, "dmEventTime"), description=_text(ev, "dmEventDescr"))
-                for ev in body.iter(_q("dmEvent"))]
+        sender = (body.findtext(f".//{_q('dbIDSender')}") or "").strip().lower() or None
+        return sender, [DeliveryEvent(time=_text(ev, "dmEventTime"), description=_text(ev, "dmEventDescr"))
+                        for ev in body.iter(_q("dmEvent"))]
+
+    def delivery_info(self, dm_id: str) -> list[DeliveryEvent]:
+        return self.delivery_record(dm_id)[1]
 
     def signed_delivery_info(self, dm_id: str) -> bytes:
         """Signed delivery receipt (doručenka) as ZFO."""
