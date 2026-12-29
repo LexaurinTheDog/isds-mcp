@@ -177,6 +177,7 @@ class IsdsClient:
         self.environment = Environment(environment)
         self._prefix = path_prefix
         self._owns_http = owns_http
+        self.verified_user: UserInfo | None = None  # set by callers that checked GetUserInfoFromLogin
         if http is not None:
             self._http = http
         else:

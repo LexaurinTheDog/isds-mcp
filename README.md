@@ -32,14 +32,14 @@ Každý nástroj má `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint
 4. **Přihlašovací údaje mimo agenta.** Zadávají se jen v terminálu (`isds-mcp setup`) a ukládají do úložiště operačního systému. Žádný nástroj je nepřijímá ani nevrací.
 5. **Kontrola souborů.** Přílohy se čtou jen ze složek v `ISDS_FILE_ROOTS`; bez nastavení nelze přikládat nic. Domovská složka ani kořen disku jako povolená složka nejdou, skryté soubory a složky (začínající tečkou), soubory jako `*.env`, `*.key`, `*.pem` nebo s „heslo“, „token“, „secret“ v názvu a soubory ve složce serveru se nikdy nepřiloží (bez ohledu na velká a malá písmena). Pokud se soubor po přípravě konceptu změní (SHA-256), odeslání se odmítne. Stažené soubory se ukládají s právy 0600, bez přepisu, bez následování symbolických odkazů a s příznakem „staženo z internetu“ (Windows Mark-of-the-Web, macOS karanténa), takže Office u nich blokuje makra.
 6. **Obsah zpráv je nedůvěryhodný.** Předmět, odesílatel a názvy příloh pocházejí od třetích stran; server z nich odstraní řídicí a obousměrné znaky (např. U+202E) a agentovi výslovně říká, že jde o data, ne pokyny.
-7. **Nástroje, které se přihlašují do ISDS, nejsou označeny jako jen pro čtení**, protože přihlášení může doručit dokumenty. Klient se proto může před jejich spuštěním zeptat.
+7. **Nástroje, které pracují se schránkou, nejsou označeny jako jen pro čtení.** Výpis přijatých zpráv účtem s právem čtení doručuje dokumenty a ani ostatní nástroje nemají agentovi stačit bez vědomí uživatele. Klient se proto může před jejich spuštěním zeptat.
 8. **Hromadné odeslání má limit.** `ISDS_MAX_BATCH` (výchozí 25 zpráv na volání), `ISDS_BATCH_DELAY` (výchozí 1 s).
 9. **Úspora tokenů.** Obsah příloh se modelu nevrací, jen cesty k souborům.
 10. **Bezpečné XML.** `defusedxml`, escapování všech vstupů, validace ID.
 
 ### Právní upozornění
 
-Odeslání datové zprávy je právní úkon. Server se při každém volání přihlašuje do schránky a přihlášení oprávněné osoby doručuje dodané dokumenty orgánů veřejné moci (zákon č. 300/2008 Sb., § 17 odst. 3, znění od 1. 1. 2026, ověřeno v e-Sbírce 27. 12. 2026). I výpis zpráv tak může spustit lhůty. Pro vývoj používejte testovací prostředí czebox.cz.
+Odeslání datové zprávy je právní úkon. Dodaný dokument je doručen přihlášením osoby, která má s ohledem na rozsah svého oprávnění přístup k dodanému dokumentu (zákon č. 300/2008 Sb., § 17 odst. 3, znění od 1. 1. 2026, ověřeno v e-Sbírce 29. 12. 2026). U aplikací třetích stran, tedy i u isds-mcp, se za takové přihlášení považuje „výhradně stažení seznamu došlých zpráv – GetListOfReceivedMessages“ ([Provozní řád ISDS k 26. 6. 2026](https://datovka.gov.cz/info/files/2245_Provozni_rad_ISDS_26_06_2026.pdf), kap. II.4 a II.8). Výpis přijatých zpráv (`isds_list_messages`, `direction="received"`) účtem s právem čtení proto doručí dodané dokumenty a může spustit lhůty. Ostatní nástroje dokumenty nedoručují. Pro vývoj používejte testovací prostředí czebox.cz. Pro vývoj používejte testovací prostředí czebox.cz.
 
 ## Instalace
 
@@ -131,7 +131,9 @@ U uloženého profilu smí `ISDS_<PROFIL>_ACCESS` oprávnění pouze zúžit. Na
 
 Server omezení vynucuje u každého nástroje. Navíc u profilů `send_sent` a `send_only` před každým úkonem ověří oprávnění účtu (`GetUserInfoFromLogin`, které nedoručuje). Pokud účet smí číst přijaté zprávy, server ho odmítne, protože dokument se doručí přihlášením osoby, „která má s ohledem na rozsah svého oprávnění přístup k dodanému dokumentu“ (§ 17 odst. 3 zák. č. 300/2008 Sb., znění od 1. 1. 2026, ověřeno v e-Sbírce 28. 12. 2026). Samotné omezení v serveru by tedy doručení nezabránilo. Výjimku lze vědomě povolit klíčem `"allow_read_rights": true`. Hodnota musí být typu boolean. Změnu uloženého profilu server načte při dalším volání a ukončí původní relaci. U `send_sent` musí být zpráva pro stažení doručenky dohledatelná v seznamu odeslaných zpráv aktuální schránky (nejvýše prvních 5 000 záznamů).
 
-U Mobilního klíče lze oprávnění zjistit až po přihlášení. Pokud účet právo čtení má, přihlášení už mohlo doručit.
+U Mobilního klíče se oprávnění zjišťuje hned po přihlášení. Samotné přihlášení dokumenty nedoručuje, doručuje až výpis přijatých zpráv.
+
+Výjimka `allow_read_rights` povoluje u omezeného profilu jen odesílání a práci s odeslanými zprávami. Výpis obálek nepřevzatých zpráv server u takového účtu odmítne, protože by je právě tento výpis doručil.
 
 ### Co umí pověřená osoba bez práva čtení
 

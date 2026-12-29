@@ -96,9 +96,9 @@ def setup() -> int:
     if access != "full":
         print("\nPro omezený přístup použijte účet pověřené osoby, která v ISDS NEMÁ právo číst přijaté zprávy\n"
               "(jen „Posílat zprávy a číst odeslané“, „Vyhledávat schránky“, případně „Zobrazovat seznamy a\n"
-              "doručenky“). Přihlášení účtu s právem čtení doručuje dodané dokumenty (§ 17 odst. 3 zák. č.\n"
+              "doručenky“). Výpis přijatých zpráv účtem s právem čtení doručuje dodané dokumenty (§ 17 odst. 3 zák. č.\n"
               "300/2008 Sb.) a server takový účet u omezeného profilu odmítne.")
-        allow_read = _ask("Přesto povolit účet s právem čtení (přihlášení bude doručovat)? (a/n)", "n",
+        allow_read = _ask("Přesto povolit účet s právem čtení (jen odesílání a odeslané; přijaté nikdy nevypíše)? (a/n)", "n",
                           ("a", "n")) == "a"
     username = _ask("Přihlašovací jméno do datové schránky")
     if method == "mobile_key":
@@ -166,7 +166,7 @@ def login(name: str) -> int:
           f"{yes(u['can_view_lists'])}, vyhledávat {yes(u['can_search'])}.")
     print(f"Nastavený přístup agenta: {ACCESS_LABELS[p.access]}.")
     if restricted:
-        print("POZOR: účet smí číst přijaté zprávy, takže každé jeho přihlášení doručuje dodané dokumenty.\n"
+        print("POZOR: účet smí číst přijaté zprávy; výpis přijatých zpráv by doručil dodané dokumenty.\n"
               + ("Profil to výslovně povoluje." if p.allow_read_rights else
                  "Server tento účet pro omezený profil odmítne. Použijte pověřenou osobu bez práva čtení."))
         return 0 if p.allow_read_rights else 1

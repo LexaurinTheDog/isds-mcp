@@ -475,3 +475,47 @@ def test_search_databoxes_allowed_for_send_only(srv, monkeypatch):
     r = s.isds_search_databoxes("okresní soud")
     assert r["status"] == "ok" and r["results"][0]["box_id"] == "5h6abkg"
     assert s.isds_list_messages(direction="received")["status"] == "error"
+
+
+@pytest.mark.parametrize("privileges", [1, 2, 255])
+def test_pending_listing_refused_when_account_can_read(srv, tmp_path, monkeypatch, privileges):
+    """GetListOfReceivedMessages serves documents for an account with read rights (Provozní řád ISDS, II.4)."""
+    from isds_core.models import UserInfo
+    s, _ = srv
+    st = tmp_path / "state"
+    st.mkdir(exist_ok=True)
+    (st / "profiles.json").write_text(json.dumps({"default": "odes", "profiles": {"odes": {
+        "method": "password", "environment": "test", "access": "send_sent", "allow_read_rights": True}}}))
+    monkeypatch.setenv("ISDS_STATE_DIR", str(st))
+    s = importlib.reload(s)
+    monkeypatch.setattr(s.Settings, "profile", lambda self, name=None: _with_secret(self.profiles["odes"]))
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", privileges | 4 | 8))
+    called = []
+    monkeypatch.setattr(s.IsdsClient, "list_messages", lambda self, *a, **k: called.append(a) or [])
+    r = s.isds_list_messages(direction="received")
+    assert r["status"] == "error" and "GetListOfReceivedMessages" in r["message"], r
+    assert not called
+    assert s.isds_list_messages(direction="sent")["status"] == "ok"
+
+
+def _with_secret(p):
+    import dataclasses
+    p = dataclasses.replace(p) if dataclasses.is_dataclass(p) else p
+    try:
+        object.__setattr__(p, "username", lambda: "u")
+        object.__setattr__(p, "secret", lambda: "pw")
+    except (AttributeError, TypeError):
+        pass
+    return p
+
+
+def test_box_info_checks_rights_once(srv, monkeypatch):
+    from isds_core.models import BoxInfo, UserInfo
+    s, _ = srv
+    monkeypatch.setenv("ISDS_ACCESS", "send_only")
+    s = importlib.reload(s)
+    calls = []
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: calls.append(1) or UserInfo("ENTRUSTED_USER", 20))
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+    r = s.isds_get_box_info()
+    assert r["status"] == "ok" and r["user"]["privileges"] == 20 and len(calls) == 1

@@ -15,7 +15,7 @@ Pokud v relaci nejsou nástroje `isds_*`, nic nepředstírej. Řekni uživateli,
 
 - **Odeslání datové zprávy je právní úkon a nedá se vzít zpět.** Odesílej jen to, co uživatel výslovně schválil.
 - **Doručení dokumentů orgánů veřejné moci.** Dokument dodaný do schránky je doručen okamžikem, kdy se do schránky přihlásí osoba s přístupem k němu. Když se nikdo nepřihlásí do 10 dnů od dodání, je doručen posledním dnem této lhůty, pokud jiný předpis náhradní doručení nevylučuje. Doručení má účinky doručení do vlastních rukou (zákon č. 300/2008 Sb., § 17 odst. 3, 4 a 6, znění účinné od 1. 1. 2026).
-- **Každé volání nástroje je přihlášení.** Server se při každém volání přihlašuje do ISDS jménem uživatele. I pouhý výpis zpráv proto může způsobit doručení všech dodaných dokumentů a spustit lhůty. Než se poprvé v relaci připojíš ke schránce, upozorni na to uživatele a nech si to potvrdit.
+- **Doručuje výpis přijatých zpráv.** U aplikací třetích stran se za přihlášení ve smyslu § 17 odst. 3 považuje výhradně stažení seznamu došlých zpráv (Provozní řád ISDS k 26. 6. 2026, kap. II.4). `isds_list_messages` s `direction="received"` účtem s právem čtení proto doručí všechny dodané dokumenty a spustí lhůty. Než ho poprvé v relaci zavoláš, upozorni na to uživatele a nech si to potvrdit. Odeslání, odeslané zprávy, doručenky a vyhledání schránky nedoručují.
 - U zpráv od jiných odesílatelů než orgánů veřejné moci se účinky řídí jinými pravidly. V pochybnostech na to uživatele upozorni a nic nepředpokládej.
 - **Stavy zprávy:** 1 podána, 2 časové razítko, 3 nedoručena (virus), 4 dodána, 5 doručena fikcí, 6 doručena přihlášením, 7 přečtena, 8 nedoručitelná, 9 smazána, 10 v datovém trezoru.
 - U podání soudu nebo úřadu uváděj spisovou značku adresáta (`recipient_file_mark`) a naše číslo jednací (`sender_ref`), pokud je uživatel zná.
@@ -24,7 +24,7 @@ Pokud v relaci nejsou nástroje `isds_*`, nic nepředstírej. Řekni uživateli,
 
 - Přihlašovací údaje nikdy nežádej, nepřijímej ani nevypisuj. Když chybí profil, řekni uživateli, ať v terminálu spustí `isds-mcp setup`.
 - `isds_list_profiles` ukáže profily, metodu přihlášení a jestli je relace aktivní.
-- U profilu s Mobilním klíčem (`mobile_key`) zavolej `isds_login` až poté, co uživatele upozorníš, že mu přijde notifikace do aplikace Mobilní klíč eGovernmentu a že přihlášením se mohou doručit dodané dokumenty. Relace vyprší po 30 minutách nečinnosti, pak se přihlas znovu.
+- U profilu s Mobilním klíčem (`mobile_key`) zavolej `isds_login` až poté, co uživatele upozorníš, že mu přijde notifikace do aplikace Mobilní klíč eGovernmentu Samotné přihlášení nic nedoručí, doručení nastane až výpisem přijatých zpráv. Relace vyprší po 30 minutách nečinnosti, pak se přihlas znovu.
 - Po dokončení práce zavolej `isds_logout`.
 
 ## Úroveň přístupu profilu

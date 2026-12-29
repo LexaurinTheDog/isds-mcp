@@ -67,7 +67,7 @@ Zkouška: „Přihlas mě do datové schránky a vypiš posledních 5 přijatýc
 
 ## Důležité
 
-- Každé přihlášení do schránky doručí dodané dokumenty orgánů veřejné moci a může spustit lhůty.
+- Výpis přijatých zpráv účtem s právem čtení doručí dodané dokumenty a může spustit lhůty. Ostatní úkony (odeslání, odeslané zprávy, vyhledání schránky) nedoručují.
 - Odeslání vždy schvalujete v dialogu aplikace; pokud se dialog neobjeví, v terminálu: `uvx isds-mcp@0.4.2 approve <draft_id>`.
 - Na dotaz Klíčenky (macOS) zvolte „Povolit“, ne „Vždy povolit“.
 - Server se nepřipojil: zkontrolujte cestu v `command` a log v Claude › Settings › Developer (macOS `~/Library/Logs/Claude/mcp-server-isds.log`, Windows `%APPDATA%\Claude\logs\`).
