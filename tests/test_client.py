@@ -97,3 +97,77 @@ def test_zfo_content_chunked_and_definite():
     import pytest
     with pytest.raises(ValueError):
         zfo_content(b"\x30\x80" + _PKCS7_DATA + b"\xa0\x80\x24\x80\x04\x82\xff\xffzz")
+
+
+def _ber_zfo(payload: bytes, chunk: int = 1000) -> bytes:
+    from isds_core.client import _PKCS7_DATA
+    chunks = b"".join(b"\x04\x82" + len(payload[i:i + chunk]).to_bytes(2, "big") + payload[i:i + chunk]
+                      for i in range(0, len(payload), chunk))
+    return b"\x30\x80\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x07\x02\xa0\x80\x30\x80" + _PKCS7_DATA \
+        + b"\xa0\x80\x24\x80" + chunks + b"\x00\x00" + b"\x00\x00" + b"\x00\x00\x00\x00\x00\x00"
+
+
+def test_zfo_every_truncation_is_valueerror():
+    import pytest
+
+    from isds_core.client import _PKCS7_DATA, zfo_content
+    payload = b"<a>" + b"y" * 2100 + b"</a>"
+    full = _ber_zfo(payload)
+    assert zfo_content(full) == payload
+    cut = full.index(_PKCS7_DATA) + len(_PKCS7_DATA)
+    for n in range(cut, len(full) - 8):
+        with pytest.raises(ValueError):
+            zfo_content(full[:n])
+
+
+def test_zfo_constructed_definite_nested_and_limits():
+    import pytest
+
+    from isds_core.client import _PKCS7_DATA, zfo_content
+    inner = b"\x24\x0a" + b"\x04\x03abc" + b"\x04\x03def"
+    der = b"\x30\x20" + _PKCS7_DATA + b"\xa0" + bytes([len(inner)]) + inner
+    assert zfo_content(der) == b"abcdef"
+    nested = b"\x24\x80" + b"\x24\x05\x04\x03abc" + b"\x04\x01d" + b"\x00\x00"
+    assert zfo_content(b"\x30\x80" + _PKCS7_DATA + b"\xa0\x80" + nested + b"\x00\x00") == b"abcd"
+    with pytest.raises(ValueError):
+        zfo_content(b"\x30\x10" + _PKCS7_DATA + b"\xa0\x05\x04\x03abc", limit=2)
+    with pytest.raises(ValueError):  # declared length longer than data
+        zfo_content(b"\x30\x10" + _PKCS7_DATA + b"\xa0\x05\x04\x10abc")
+    deep = b"\x24\x80" * 12 + b"\x04\x01a" + b"\x00\x00" * 12
+    with pytest.raises(ValueError):
+        zfo_content(b"\x30\x80" + _PKCS7_DATA + b"\xa0\x80" + deep + b"\x00\x00")
+
+
+def _sent_zfo_xml(file_xml: str) -> bytes:
+    ns = "http://isds.czechpoint.cz/v20"
+    return (f'<q:MessageDownloadResponse xmlns:q="{ns}/SentMessage" xmlns:p="{ns}"><q:dmReturnedMessage>'
+            f'<p:dmDm><p:dmID>1234567</p:dmID><p:dmAnnotation>Věc</p:dmAnnotation><p:dmFiles>{file_xml}'
+            f'</p:dmFiles></p:dmDm></q:dmReturnedMessage></q:MessageDownloadResponse>').encode()
+
+
+def test_sent_download_fetches_zfo_once_and_reads_xml_content(monkeypatch):
+    from isds_core.client import IsdsClient
+    c = IsdsClient("u", "p")
+    calls = []
+    xml = _sent_zfo_xml('<p:dmFile dmMimeType="text/xml" dmFileMetaType="main" dmFileDescr="a.xml">'
+                        '<p:dmXMLContent><x>1</x></p:dmXMLContent></p:dmFile>'
+                        '<p:dmFile dmMimeType="application/pdf" dmFileMetaType="enclosure" dmFileDescr="b.pdf">'
+                        '<p:dmEncodedContent>JVBERg==</p:dmEncodedContent></p:dmFile>')
+    zfo = _ber_zfo(xml)
+    monkeypatch.setattr(IsdsClient, "signed_message", lambda self, i, sent=False: calls.append(i) or zfo)
+    m = c.download_message("1234567", sent=True)
+    assert len(calls) == 1 and m.zfo == zfo
+    assert [a.content for a in m.attachments] == [b"<x>1</x>", b"%PDF"]
+    c.close()
+
+
+def test_attachment_without_content_is_an_error(monkeypatch):
+    import pytest
+
+    from isds_core.client import IsdsClient, IsdsStatusError
+    c = IsdsClient("u", "p")
+    zfo = _ber_zfo(_sent_zfo_xml('<p:dmFile dmMimeType="application/pdf" dmFileDescr="x.pdf"/>'))
+    monkeypatch.setattr(IsdsClient, "signed_message", lambda self, i, sent=False: zfo)
+    with pytest.raises(IsdsStatusError):
+        c.download_message("1234567", sent=True)
+    c.close()

@@ -460,7 +460,7 @@ def isds_download_message(
     with _client(profile, "read_sent" if sent else "read_received") as c:
         m = c.download_message(dm_id, sent=sent)
         files = [{**a.to_dict(), "path": _save(a.filename, a.content or b"", dm_id)} for a in m.attachments]
-        zfo = _save(f"{dm_id}.zfo", c.signed_message(dm_id, sent=sent), dm_id) if save_zfo else None
+        zfo = _save(f"{dm_id}.zfo", m.zfo or c.signed_message(dm_id, sent=sent), dm_id) if save_zfo else None
     return _ok(message=_untrusted({**m.summary.to_dict(), "attachments": files}), zfo_path=zfo)
 
 
