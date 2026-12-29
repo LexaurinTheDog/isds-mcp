@@ -838,29 +838,13 @@ def _file_locked(deadline: float):
     if lock.is_symlink():
         raise PermissionError(f"{lock} je symbolický odkaz.")
     fd = os.open(lock, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
-    locked = False
     try:
-        while not locked:
-            try:
-                if os.name == "nt":
-                    import msvcrt
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
-                else:
-                    import fcntl
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                locked = True
-            except OSError:
-                if time.monotonic() > deadline:
-                    raise RuntimeError("Jiné odesílání stále probíhá. Zkuste to za chvíli znovu.") from None
-                time.sleep(0.2)
-        yield
+        safety.lock_fd(fd, deadline, "Jiné odesílání stále probíhá. Zkuste to za chvíli znovu.")
+        try:
+            yield
+        finally:
+            safety.unlock_fd(fd)
     finally:
-        if locked and os.name == "nt":
-            import msvcrt
-            with contextlib.suppress(OSError):
-                os.lseek(fd, 0, os.SEEK_SET)
-                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
         os.close(fd)
 
 

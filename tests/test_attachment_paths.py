@@ -154,6 +154,7 @@ def test_acl_failure_is_fatal_and_never_cached(monkeypatch, tmp_path):
     security.GetTokenInformation.return_value = ("current-user", 0)
     security.DACL_SECURITY_INFORMATION = 4
     security.SetNamedSecurityInfo.side_effect = OSError("ACL denied")
+    security.GetNamedSecurityInfo.return_value.GetSecurityDescriptorControl.return_value = (0, 1)
     for name in ("ntsecuritycon", "win32api", "win32con"):
         monkeypatch.setitem(sys.modules, name, Mock(OBJECT_INHERIT_ACE=1, CONTAINER_INHERIT_ACE=2))
     monkeypatch.setitem(sys.modules, "win32security", security)
@@ -204,3 +205,79 @@ def test_create_download_exclusive(tmp_path):
     assert p.read_bytes() == b"original"
     if os.name == "nt":
         assert "ZoneId=3" in Path(f"{p}:Zone.Identifier").read_text(encoding="ascii")
+
+
+def _fake_win32(monkeypatch, private: bool):
+    security = Mock()
+    security.GetTokenInformation.return_value = ("current-user", 0)
+    security.DACL_SECURITY_INFORMATION = 4
+    ace = object()
+    security.ACL.return_value.GetAce.return_value = ace
+    desc = security.GetNamedSecurityInfo.return_value
+    desc.GetSecurityDescriptorControl.return_value = (0x1000 if private else 0, 1)
+    desc.GetSecurityDescriptorDacl.return_value.GetAceCount.return_value = 1
+    desc.GetSecurityDescriptorDacl.return_value.GetAce.return_value = ace if private else object()
+    for name in ("ntsecuritycon", "win32api", "win32con"):
+        monkeypatch.setitem(sys.modules, name, Mock(OBJECT_INHERIT_ACE=1, CONTAINER_INHERIT_ACE=2))
+    monkeypatch.setitem(sys.modules, "win32security", security)
+    monkeypatch.setitem(sys.modules, "pywintypes", SimpleNamespace(error=OSError))
+    return security
+
+
+def test_private_acl_is_not_rewritten(monkeypatch, tmp_path):
+    security = _fake_win32(monkeypatch, private=True)
+    safety._restrict_windows_acl(tmp_path)
+    assert security.SetNamedSecurityInfo.call_count == 0
+
+
+def test_private_dir_checks_windows_acl_once_per_directory(monkeypatch, tmp_path):
+    calls = []
+    monkeypatch.setattr(safety.os, "name", "nt")
+    monkeypatch.setattr(safety, "_restrict_windows_acl", lambda p: calls.append(p))
+    monkeypatch.setattr(safety, "_acl_checked", set())
+    for _ in range(5):
+        safety.private_dir(tmp_path / "downloads")
+    safety.private_dir(tmp_path / "drafts")
+    assert len(calls) == 2
+
+
+def test_failed_acl_check_is_retried(monkeypatch, tmp_path):
+    monkeypatch.setattr(safety.os, "name", "nt")
+    monkeypatch.setattr(safety, "_acl_checked", set())
+    def deny(p):
+        raise PermissionError("no")
+    monkeypatch.setattr(safety, "_restrict_windows_acl", deny)
+    for _ in range(2):
+        with pytest.raises(PermissionError):
+            safety.private_dir(tmp_path / "x")
+    monkeypatch.setattr(safety, "_restrict_windows_acl", lambda p: None)
+    safety.private_dir(tmp_path / "x")
+
+
+@pytest.mark.parametrize("name", ["COM¹.pdf", "lpt².txt", "CON.pdf", "conin$.txt", "COM0.pdf", "nul"])
+def test_safe_filename_avoids_windows_device_names(name):
+    out = safety.safe_filename(name)
+    assert not safety._WIN_RESERVED.fullmatch(out.split(".")[0].strip().upper())
+
+
+def test_lock_fd_times_out_with_message(tmp_path):
+    import os
+    import time
+    p = tmp_path / "x.lock"
+    a = os.open(p, os.O_RDWR | os.O_CREAT, 0o600)
+    b = os.open(p, os.O_RDWR)
+    try:
+        safety.lock_fd(a, time.monotonic() + 1, "busy")
+        t = time.monotonic()
+        with pytest.raises(RuntimeError, match="busy"):
+            safety.lock_fd(b, time.monotonic() + 0.5, "busy")
+        assert 0.4 < time.monotonic() - t < 3
+        safety.unlock_fd(a)
+    finally:
+        os.close(a)
+        os.close(b)
+    c = os.open(p, os.O_RDWR)
+    try:
+        safety.lock_fd(c, time.monotonic() + 1, "busy")
+    finally:
+        os.close(c)

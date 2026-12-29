@@ -9,10 +9,12 @@ import contextlib
 import getpass
 import os
 import sys
+import time
 from secrets import token_hex
 
 from isds_core import Environment, IsdsClient, IsdsError, mobile_key
 
+from . import safety
 from .config import (
     ACCESS_LABELS,
     NAME_RE,
@@ -53,18 +55,15 @@ def _edit_profiles(settings: Settings):
         raise PermissionError(f"{path} je symbolický odkaz.")
     fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        data = load_profile_file(settings.state_dir)
-        if settings.refresh_profiles().profiles != settings.profiles:
-            raise RuntimeError("Profily se mezitím změnily. Spusťte příkaz znovu.")
-        yield data
+        safety.lock_fd(fd, time.monotonic() + 60, "Profily právě upravuje jiný proces (isds-mcp nebo isds-setup). "
+                                                  "Zkuste to za chvíli znovu.")
+        try:
+            data = load_profile_file(settings.state_dir)
+            if settings.refresh_profiles().profiles != settings.profiles:
+                raise RuntimeError("Profily se mezitím změnily. Spusťte příkaz znovu.")
+            yield data
+        finally:
+            safety.unlock_fd(fd)
     finally:
         os.close(fd)
 
