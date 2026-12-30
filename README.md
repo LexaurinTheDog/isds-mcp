@@ -33,13 +33,13 @@ Každý nástroj má `title`, `readOnlyHint`, `destructiveHint`, `idempotentHint
 5. **Kontrola souborů.** Přílohy se čtou jen ze složek v `ISDS_FILE_ROOTS`; bez nastavení nelze přikládat nic. Domovská složka ani kořen disku jako povolená složka nejdou, skryté soubory a složky (začínající tečkou), soubory jako `*.env`, `*.key`, `*.pem` nebo s „heslo“, „token“, „secret“ v názvu a soubory ve složce serveru se nikdy nepřiloží (bez ohledu na velká a malá písmena). Pokud se soubor po přípravě konceptu změní (SHA-256), odeslání se odmítne. Stažené soubory se ukládají s právy 0600, bez přepisu, bez následování symbolických odkazů a s příznakem „staženo z internetu“ (Windows Mark-of-the-Web, macOS karanténa), takže Office u nich blokuje makra.
 6. **Obsah zpráv je nedůvěryhodný.** Předmět, odesílatel a názvy příloh pocházejí od třetích stran; server z nich odstraní řídicí a obousměrné znaky (např. U+202E) a agentovi výslovně říká, že jde o data, ne pokyny.
 7. **Nástroje, které pracují se schránkou, nejsou označeny jako jen pro čtení.** Výpis přijatých zpráv účtem s právem čtení doručuje dokumenty a ani ostatní nástroje nemají agentovi stačit bez vědomí uživatele. Klient se proto může před jejich spuštěním zeptat.
-8. **Hromadné odeslání má limit.** `ISDS_MAX_BATCH` (výchozí 25 zpráv na volání), `ISDS_BATCH_DELAY` (výchozí 1 s).
+8. **Hromadné odeslání má limit.** `ISDS_MAX_BATCH` (výchozí 25 zpráv na volání), `ISDS_BATCH_DELAY` (výchozí 1 s). U smíšené dávky se v dialogu zobrazí všechny zprávy včetně dříve schválených.
 9. **Úspora tokenů.** Obsah příloh se modelu nevrací, jen cesty k souborům.
 10. **Bezpečné XML.** `defusedxml`, escapování všech vstupů, validace ID.
 
 ### Právní upozornění
 
-Odeslání datové zprávy je právní úkon. Dodaný dokument je doručen přihlášením osoby, která má s ohledem na rozsah svého oprávnění přístup k dodanému dokumentu (zákon č. 300/2008 Sb., § 17 odst. 3, znění od 1. 1. 2026, ověřeno v e-Sbírce 29. 12. 2026). U aplikací třetích stran, tedy i u isds-mcp, se za takové přihlášení považuje „výhradně stažení seznamu došlých zpráv – GetListOfReceivedMessages“ ([Provozní řád ISDS k 26. 6. 2026](https://datovka.gov.cz/info/files/2245_Provozni_rad_ISDS_26_06_2026.pdf), kap. II.4 a II.8). Výpis přijatých zpráv (`isds_list_messages`, `direction="received"`) účtem s právem čtení proto doručí dodané dokumenty a může spustit lhůty. Ostatní nástroje dokumenty nedoručují. Pro vývoj používejte testovací prostředí czebox.cz. Pro vývoj používejte testovací prostředí czebox.cz.
+Odeslání datové zprávy je právní úkon. Dodaný dokument je doručen přihlášením osoby, která má s ohledem na rozsah svého oprávnění přístup k dodanému dokumentu (zákon č. 300/2008 Sb., § 17 odst. 3, znění od 1. 1. 2026, ověřeno v e-Sbírce 29. 12. 2026). U aplikací třetích stran, tedy i u isds-mcp, se za takové přihlášení považuje „výhradně stažení seznamu došlých zpráv – GetListOfReceivedMessages“ ([Provozní řád ISDS k 26. 6. 2026](https://datovka.gov.cz/info/files/2245_Provozni_rad_ISDS_26_06_2026.pdf), kap. II.4 a II.8). Výpis přijatých zpráv (`isds_list_messages`, `direction="received"`) účtem s právem čtení proto doručí dodané dokumenty a může spustit lhůty. Ostatní nástroje dokumenty nedoručují. Pro vývoj používejte testovací prostředí czebox.cz.
 
 ## Instalace
 
@@ -129,11 +129,11 @@ Každý profil má jednu ze tří úrovní přístupu (`access` v `profiles.json
 
 U uloženého profilu smí `ISDS_<PROFIL>_ACCESS` oprávnění pouze zúžit. Například `ISDS_FIRMA_ACCESS=send_only` omezí profil `firma` pro daný proces. Nastavení `full` nerozšíří oprávnění uložená v profilu. Samostatná proměnná `ISDS_ACCESS` nastavuje výchozí profil přihlašovaný přes `ISDS_USERNAME` a `ISDS_PASSWORD`.
 
-Server omezení vynucuje u každého nástroje. Navíc u profilů `send_sent` a `send_only` před každým úkonem ověří oprávnění účtu (`GetUserInfoFromLogin`, které nedoručuje). Pokud účet smí číst přijaté zprávy, server ho odmítne, protože dokument se doručí přihlášením osoby, „která má s ohledem na rozsah svého oprávnění přístup k dodanému dokumentu“ (§ 17 odst. 3 zák. č. 300/2008 Sb., znění od 1. 1. 2026, ověřeno v e-Sbírce 28. 12. 2026). Samotné omezení v serveru by tedy doručení nezabránilo. Výjimku lze vědomě povolit klíčem `"allow_read_rights": true`. Hodnota musí být typu boolean. Změnu uloženého profilu server načte při dalším volání a ukončí původní relaci. U `send_sent` musí být zpráva pro stažení doručenky dohledatelná v seznamu odeslaných zpráv aktuální schránky (nejvýše prvních 5 000 záznamů).
+U profilů `send_sent` a `send_only` server před každou operací ve schránce ověřuje oprávnění účtu přes `GetUserInfoFromLogin`. Změnu uloženého profilu načte při dalším volání a ukončí původní relaci Mobilního klíče.
 
-U Mobilního klíče se oprávnění zjišťuje hned po přihlášení. Samotné přihlášení dokumenty nedoručuje, doručuje až výpis přijatých zpráv.
+Pokud účet smí číst přijaté zprávy, server ho u omezeného profilu ve výchozím nastavení odmítne. Výjimku lze povolit volbou `"allow_read_rights": true` v profilu. I s touto výjimkou server od verze 0.4.3 u takového účtu odmítne výpis přijatých zpráv ještě před voláním ISDS. U profilu `send_sent` lze vypsat obálky ve stavu 4 pouze s účtem bez práva čtení. Profil `send_only` neumožňuje žádný výpis zpráv.
 
-Výjimka `allow_read_rights` povoluje u omezeného profilu jen odesílání a práci s odeslanými zprávami. Výpis obálek nepřevzatých zpráv server u takového účtu odmítne, protože by je právě tento výpis doručil.
+U profilu `send_sent` server před vrácením doručenky porovná ID odesílatele z `GetDeliveryInfo` s ID přihlášené schránky. Pokud se neshodují nebo odesílatele nelze ověřit, doručenku neposkytne.
 
 ### Co umí pověřená osoba bez práva čtení
 
@@ -204,11 +204,15 @@ with IsdsClient("uzivatel", "heslo", "test") as c:
         print(m.dm_id, m.sender, m.subject, m.status_text)
 ```
 
-## Aktualizace z verze 0.4.3 a starších
+## Aktualizace
 
-Při práci se zdrojovým kódem používejte server, příkazovou řádku a průvodce ze stejné revize. Ukázky s verzí 0.4.3 výše spouštějí vydanou verzi bez těchto změn. Před úpravou profilů ukončete starší servery. Původní profily lze načíst. Po novém uložení profilu už starší server nenajde jeho přihlašovací údaje. Při změně či odstranění profilu použijte stejné úložiště jako při jeho vytvoření. Změna úložiště nesmaže údaje z původního úložiště.
+**Používáte-li verzi 0.4.2, aktualizujte server i průvodce na 0.4.3 nebo novější.** Verze 0.4.2 u profilu `send_sent` s výjimkou `allow_read_rights` nezablokovala výpis přijatých zpráv, když měl účet právo čtení.
 
-Staré koncepty připravte a schvalte znovu. U smíšené dávky se v dialogu zobrazí všechny zprávy včetně dříve schválených. Složky v `ISDS_FILE_ROOTS` musí při spuštění existovat. Používejte skutečné cesty bez odkazů, na Windows místní disk. Soubory s více pevnými odkazy nelze přikládat.
+1. Ukončete starší server. V konfiguraci klienta změňte verzi v argumentu `uvx` na `isds-mcp@0.4.3` a klienta restartujte.
+2. Pokud používáte samostatný [průvodce](https://github.com/LexaurinTheDog/isds-mcp/releases/tag/v0.4.3), zvolte stejnou verzi jako u serveru. Při změně nebo odstranění profilu použijte původní úložiště přihlašovacích údajů. Změna úložiště nesmaže údaje z původního úložiště.
+3. Při přechodu z verze 0.4.0 nebo starší připravte a schvalte původní koncepty znovu. Uložené profily lze načíst, ale po jejich novém uložení už server verze 0.4.0 nenajde přihlašovací údaje.
+
+Složky v `ISDS_FILE_ROOTS` musí při spuštění existovat. Používejte skutečné cesty bez odkazů, na Windows místní disk. Soubory s více pevnými odkazy nelze přikládat.
 
 ## Vývoj
 

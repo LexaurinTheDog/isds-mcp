@@ -84,6 +84,36 @@ def test_privileges_rechecked_for_every_use(account, method, monkeypatch):
 
 
 @pytest.mark.parametrize("method", ["password", "mobile_key"])
+def test_pending_listing_rechecks_read_rights_with_override(account, method, monkeypatch):
+    save, _ = account
+    save(method=method, access="send_sent", allow_read_rights=True)
+    if method == "mobile_key":
+        session = mobile_key.MobileKeySession(Environment.TEST, httpx.Client(trust_env=False))
+        monkeypatch.setattr(session, "logout", session.http.close)
+        monkeypatch.setattr(mobile_key, "login", lambda *a, **k: session)
+        assert server.isds_login()["status"] == "ok"
+
+    calls = []
+
+    def listing(self, direction, *args, **kwargs):
+        calls.append(direction)
+        return [MessageSummary("1", status=4)]
+
+    monkeypatch.setattr(IsdsClient, "list_messages", listing)
+    assert server.isds_list_messages()["pending_only"] is True
+    assert calls == ["received"]
+
+    # The account acquired read rights while the same restricted profile was active.
+    monkeypatch.setattr(IsdsClient, "user_info", lambda self: UserInfo("test", 255))
+    assert server.isds_list_messages().get("error_type") == "PermissionError"
+    assert calls == ["received"]
+    assert server.isds_list_messages(direction="sent")["status"] == "ok"
+    assert calls == ["received", "sent"]
+    if method == "mobile_key":
+        assert server.isds_logout()["logged_out"]
+
+
+@pytest.mark.parametrize("method", ["password", "mobile_key"])
 @pytest.mark.parametrize("override,rights,allowed", [(False, 255, False), (True, 255, True), (False, 28, True)])
 def test_cli_checks_rights_before_owner_lookup(account, monkeypatch, capsys, method, override, rights, allowed):
     save, _ = account
