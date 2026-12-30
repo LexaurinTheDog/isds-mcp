@@ -204,7 +204,15 @@ def validate_dm_id(dm_id: str) -> str:
     return dm_id
 
 
-USER_AGENT = "isds-mcp/0.2 (+https://github.com/LexaurinTheDog/isds-mcp)"
+def _version() -> str:
+    try:
+        from importlib.metadata import version
+        return version("isds-mcp")
+    except Exception:  # noqa: BLE001 - running from a source tree
+        return "dev"
+
+
+USER_AGENT = f"isds-mcp/{_version()} (+https://github.com/LexaurinTheDog/isds-mcp)"
 
 
 class IsdsClient:
@@ -223,6 +231,7 @@ class IsdsClient:
         self._prefix = path_prefix
         self._owns_http = owns_http
         self.verified_user: UserInfo | None = None  # set by callers that checked GetUserInfoFromLogin
+        self.last_search_truncated = False
         if http is not None:
             self._http = http
         else:
@@ -426,6 +435,7 @@ class IsdsClient:
 
     def credit_info(self, box_id: str) -> int | None:
         """Current credit of the box in haléře (DataBoxCreditInfo). Needs no read rights."""
+        box_id = validate_box_id(box_id)
         import datetime as _dt
         today = _dt.date.today()
         start = (today - _dt.timedelta(days=1)).isoformat()
@@ -437,6 +447,7 @@ class IsdsClient:
 
     def pdz_info(self, box_id: str) -> list[dict]:
         """Ways this box may pay for commercial messages (PDZInfo). Needs no read rights."""
+        box_id = validate_box_id(box_id)
         body, _ = self._call_checked("search", "PDZInfo", _el("PDZSender", box_id))
         fields = ("PDZType", "PDZRecip", "PDZPayer", "PDZExpire", "PDZCnt", "ODZIdent")
         return [{k: _text(r, k) for k in fields if _text(r, k) is not None} for r in body.iter(_q("dbPDZRecord"))]
@@ -499,12 +510,11 @@ class IsdsClient:
             raise ValueError("IČO musí mít 8 číslic.")
         xml = "<v20:dbOwnerInfo>" + _el("dbID", box_id) + _el("dbType", box_type) + _el("ic", ico and ico.strip()) \
             + _el("firmName", name) + "</v20:dbOwnerInfo>"
-        try:
-            body, _ = self._call_checked("search", "FindDataBox", xml)
-        except IsdsStatusError as e:
-            if e.code == "0002":  # no match
-                return []
-            raise
+        # 0002 = no match, 0003 = more than 100 matches (ISDS returns the first 100)
+        body, code = self._call_checked("search", "FindDataBox", xml, ok_codes=("0000", "0002", "0003"))
+        self.last_search_truncated = code == "0003"
+        if code == "0002":
+            return []
         return [self._box(i) for i in body.iter(_q("dbOwnerInfo"))]
 
     def search_databoxes(self, text: str, scope: str = "ALL", page: int = 0, page_size: int = 10) -> dict:

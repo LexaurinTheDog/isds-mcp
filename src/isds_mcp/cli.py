@@ -125,7 +125,8 @@ def setup() -> int:
                     raise RuntimeError("Uložené údaje se nepodařilo ověřit.")
             save_profile_file(s.state_dir, data)
         except Exception:
-            keychain_delete(key)
+            with contextlib.suppress(Exception):  # never replace the original error with a rollback error
+                keychain_delete(key)
             raise
         if old and old.source == "keychain":
             keychain_delete(old.credential_key)

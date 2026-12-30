@@ -223,3 +223,23 @@ def test_remove_reports_failed_credential_deletion(account, monkeypatch):
     with pytest.raises(RuntimeError, match="nesmazalo"):
         cli.remove("office")
     assert not server.settings().profiles
+
+
+def test_login_rate_limit_only_after_notification(account, monkeypatch):
+    save, _ = account
+    save(method="mobile_key")
+
+    def bad_code(*a, **k):
+        e = IsdsAuthError("neplatný kód")
+        e.notification_sent = False
+        raise e
+    monkeypatch.setattr(mobile_key, "login", bad_code)
+    assert server.isds_login()["error_type"] == "IsdsAuthError"
+    assert server.isds_login()["error_type"] == "IsdsAuthError"  # not rate-limited: nothing reached the phone
+
+    def timed_out(*a, **k):
+        raise IsdsAuthError("nepotvrzeno včas")
+    monkeypatch.setattr(mobile_key, "login", timed_out)
+    assert server.isds_login()["error_type"] == "IsdsAuthError"
+    r = server.isds_login()
+    assert r["status"] == "error" and "za" in r["message"]  # a notification was sent: wait

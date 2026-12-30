@@ -644,3 +644,54 @@ def test_delivery_info_limited_profile_one_lookup(srv, monkeypatch):
     monkeypatch.setattr(s.IsdsClient, "delivery_record", lambda self, i: calls.append("dr") or ("abc1234", []))
     assert s.isds_get_delivery_info("1234567")["status"] == "ok"
     assert calls == ["dr"]
+
+
+def test_sending_options_auth_error_is_not_masked(srv, monkeypatch):
+    from isds_core import BoxInfo, IsdsAuthError
+    from isds_core.models import UserInfo
+    s, _ = srv
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", 255))
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+    called = []
+
+    def expired(self, b):
+        raise IsdsAuthError("relace vypršela")
+    monkeypatch.setattr(s.IsdsClient, "credit_info", expired)
+    monkeypatch.setattr(s.IsdsClient, "pdz_info", lambda self, b: called.append(1) or [])
+    r = s.isds_get_sending_options()
+    assert r["status"] == "error" and r["error_type"] == "IsdsAuthError" and not called
+
+
+def test_sending_options_warnings_are_sanitised(srv, monkeypatch):
+    from isds_core import BoxInfo, IsdsStatusError
+    from isds_core.models import UserInfo
+    s, _ = srv
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", 255))
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+
+    def bad(self, b):
+        raise IsdsStatusError("1058", "chyba\u202eevil\u200b", "DataBoxCreditInfo")
+    monkeypatch.setattr(s.IsdsClient, "credit_info", bad)
+    monkeypatch.setattr(s.IsdsClient, "pdz_info", lambda self, b: [])
+    monkeypatch.setattr(s.IsdsClient, "password_expiry", lambda self: None)
+    r = s.isds_get_sending_options()
+    assert r["status"] == "ok" and "\u202e" not in r["warnings"][0] and "\u200b" not in r["warnings"][0]
+
+
+def test_find_databox_reports_isds_truncation(srv, monkeypatch):
+    from isds_core import BoxInfo
+    s, _ = srv
+
+    def found(self, **k):
+        self.last_search_truncated = True
+        return [BoxInfo(box_id="abc1234")]
+    monkeypatch.setattr(s.IsdsClient, "find_databox", found)
+    r = s.isds_find_databox(name="úřad")
+    assert r["truncated"] and "100" in r["hint"]
+
+
+def test_duplicate_attachment_paths_normalised(srv):
+    s, tmp = srv
+    p = tmp / "files" / "podani.pdf"
+    r = s.isds_prepare_message("abc1234", "Věc", [str(p), str(tmp / "files" / "." / "podani.pdf")])
+    assert r["status"] == "error" and "vícekrát" in r["message"]

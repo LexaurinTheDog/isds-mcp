@@ -281,6 +281,7 @@ def isds_login(profile: Profile = None) -> dict:
         if wait > 0:
             raise RuntimeError(f"Další žádost o přihlášení Mobilním klíčem lze poslat až za {wait:.0f} s "
                                "(ochrana před zahlcením telefonu notifikacemi).")
+        previous_login = _last_login.get(p.name)
         _last_login[p.name] = time.monotonic()
         _drop_session(p.name)
         token = _pending_logins[p.name] = object()
@@ -297,7 +298,14 @@ def isds_login(profile: Profile = None) -> dict:
             if settings().profiles.get(p.name) != p or _pending_logins.get(p.name) is not token:
                 raise PermissionError("Přihlášení bylo zrušeno nebo se změnil profil.")
             _sessions[p.name] = sess
-    except BaseException:
+    except BaseException as e:
+        if getattr(e, "notification_sent", True) is False:
+            # Nothing reached the phone (bad code, network error): do not make the user wait for the rate limit.
+            with _profile_lock:
+                if previous_login is None:
+                    _last_login.pop(p.name, None)
+                else:
+                    _last_login[p.name] = previous_login
         if sess:
             with contextlib.suppress(Exception):
                 sess.logout()
@@ -349,9 +357,11 @@ def isds_get_sending_options(profile: Profile = None) -> dict:
             try:
                 v = fn()
                 out[key] = round(v / 100, 2) if key == "credit_czk" and v is not None else v
+            except IsdsAuthError:
+                raise  # an expired session must end the call (and drop the session), not yield a partial "ok"
             except IsdsError as e:
                 out[key] = None
-                out.setdefault("warnings", []).append(f"{key}: {e}")
+                out.setdefault("warnings", []).append(_untrusted(f"{key}: {e}"))
         if "pdz" in out and out["pdz"] is not None:
             out["pdz"] = _untrusted(out["pdz"])
         return _ok(**out)
@@ -427,7 +437,10 @@ def isds_find_databox(
     Pro volné hledání podle části názvu nebo adresy použij isds_search_databoxes."""
     with _client(profile) as c:
         boxes = c.find_databox(name=name, ico=ico, box_id=box_id, box_type=box_type)
-    return _ok(count=len(boxes), truncated=len(boxes) > limit, boxes=_untrusted([b.to_dict() for b in boxes[:limit]]))
+        isds_truncated = c.last_search_truncated
+    return _ok(count=len(boxes), truncated=len(boxes) > limit or isds_truncated,
+               hint="ISDS našel víc než 100 schránek; zpřesněte název nebo hledejte podle IČO." if isds_truncated
+               else None, boxes=_untrusted([b.to_dict() for b in boxes[:limit]]))
 
 
 @mcp.tool(name="isds_search_databoxes", title="Fulltextové hledání schránek",
@@ -647,7 +660,7 @@ def isds_prepare_message(
         raise ValueError("Připojte alespoň jeden soubor (hlavní dokument).")
     if len(files) > MAX_FILES:
         raise ValueError(f"Zpráva může mít nejvýše {MAX_FILES} příloh.")
-    if len({str(Path(f).expanduser()) for f in files}) != len(files):
+    if len({os.path.normcase(os.path.abspath(Path(f).expanduser())) for f in files}) != len(files):
         raise ValueError("Stejný soubor je uveden vícekrát.")
     sizes = sum(s.attachment_size(f) for f in files)
     if sizes > DEFAULT_MAX_MESSAGE_BYTES:

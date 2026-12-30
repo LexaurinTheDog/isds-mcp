@@ -171,3 +171,67 @@ def test_attachment_without_content_is_an_error(monkeypatch):
     with pytest.raises(IsdsStatusError):
         c.download_message("1234567", sent=True)
     c.close()
+
+
+DB_OK = "<p:dbStatus><p:dbStatusCode>{c}</p:dbStatusCode><p:dbStatusMessage>x</p:dbStatusMessage></p:dbStatus>"
+
+
+def test_find_databox_over_100_is_truncated_not_error():
+    def h(req):
+        return httpx.Response(200, text=soap("<p:FindDataBoxResponse><p:dbResults><p:dbOwnerInfo><p:dbID>abc1234"
+                                             "</p:dbID><p:firmName>Úřad</p:firmName></p:dbOwnerInfo></p:dbResults>"
+                                             + DB_OK.format(c="0003") + "</p:FindDataBoxResponse>"))
+    c = client(h)
+    boxes = c.find_databox(name="úřad", box_type="OVM")
+    assert [b.box_id for b in boxes] == ["abc1234"] and c.last_search_truncated
+
+
+def test_find_databox_no_match_is_empty():
+    c = client(lambda req: httpx.Response(200, text=soap("<p:FindDataBoxResponse>" + DB_OK.format(c="0002")
+                                                          + "</p:FindDataBoxResponse>")))
+    assert c.find_databox(box_id="abc1234") == [] and not c.last_search_truncated
+
+
+def test_search_databoxes_parses_results():
+    def h(req):
+        assert req.url.path == "/DS/df" and "<v20:searchText>okresní soud</v20:searchText>" in req.content.decode()
+        return httpx.Response(200, text=soap(
+            "<p:ISDSSearch2Response><p:totalCount>1</p:totalCount><p:lastPage>true</p:lastPage><p:dbResults>"
+            "<p:dbResult><p:dbID>5h6abkg</p:dbID><p:dbType>OVM</p:dbType><p:dbName>Okresní soud</p:dbName>"
+            "<p:dbICO>00024988</p:dbICO><p:dbEffectiveOVM>1</p:dbEffectiveOVM><p:dbSendOptions>DZ</p:dbSendOptions>"
+            "</p:dbResult></p:dbResults>" + DB_OK.format(c="0000") + "</p:ISDSSearch2Response>"))
+    r = client(h).search_databoxes("okresní soud")
+    assert r["total"] == 1 and r["last_page"] and r["results"][0] == {
+        "box_id": "5h6abkg", "box_type": "OVM", "name": "Okresní soud", "ico": "00024988",
+        "send_options": "DZ", "effective_ovm": True}
+
+
+def test_credit_and_pdz_validate_box_id():
+    c = client(lambda req: pytest.fail("no request expected"))
+    for fn in (c.credit_info, c.pdz_info):
+        with pytest.raises(ValueError):
+            fn(None)
+        with pytest.raises(ValueError):
+            fn("<x/>")
+
+
+def test_user_agent_carries_package_version():
+    from isds_core.client import USER_AGENT
+    assert "/0.2 " not in USER_AGENT and USER_AGENT.startswith("isds-mcp/")
+
+
+def test_delivery_record_returns_sender():
+    c = client(lambda req: httpx.Response(200, text=soap(
+        "<p:GetDeliveryInfoResponse><p:dmDelivery><p:dmDm><p:dbIDSender>ABC1234</p:dbIDSender></p:dmDm>"
+        "<p:dmEvents><p:dmEvent><p:dmEventTime>2026-12-01T10:00:00</p:dmEventTime><p:dmEventDescr>EV1"
+        "</p:dmEventDescr></p:dmEvent></p:dmEvents></p:dmDelivery>" + OK + "</p:GetDeliveryInfoResponse>")))
+    sender, events = c.delivery_record("1234567")
+    assert sender == "abc1234" and events[0].description == "EV1"
+
+
+def test_mobile_key_bad_code_marks_no_notification():
+    from isds_core import mobile_key
+    t = httpx.MockTransport(lambda req: httpx.Response(401))
+    with pytest.raises(IsdsAuthError) as e:
+        mobile_key.login("u", "bad", "test", transport=t)
+    assert e.value.notification_sent is False

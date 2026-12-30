@@ -74,11 +74,15 @@ def login(username: str, communication_code: str, environment: Environment | str
                         headers={"User-Agent": USER_AGENT}, trust_env=False)
     try:
         params = _login_params(base, app_name)
-        r = http.post("/as/processLogin", params=params, auth=(username, communication_code))
-        if r.status_code == 401:
-            raise IsdsAuthError("Mobilní klíč: neplatné uživatelské jméno nebo komunikační kód.")
-        if r.status_code not in (302, 303) or "S-COOKIE" not in http.cookies:
-            raise IsdsHttpError(r.status_code, "Mobilní klíč: ISDS nevrátil S-COOKIE")
+        try:
+            r = http.post("/as/processLogin", params=params, auth=(username, communication_code))
+            if r.status_code == 401:
+                raise IsdsAuthError("Mobilní klíč: neplatné uživatelské jméno nebo komunikační kód.")
+            if r.status_code not in (302, 303) or "S-COOKIE" not in http.cookies:
+                raise IsdsHttpError(r.status_code, "Mobilní klíč: ISDS nevrátil S-COOKIE")
+        except Exception as e:
+            e.notification_sent = False  # ISDS did not start a confirmation request
+            raise
         if on_waiting:
             on_waiting()
         deadline = time.monotonic() + timeout_s
@@ -95,9 +99,10 @@ def login(username: str, communication_code: str, environment: Environment | str
                 raise IsdsAuthError("Mobilní klíč: ISDS požadavek nerozpoznal. Zkuste přihlášení znovu.")
             if state not in ("0", "1", ""):
                 raise IsdsAuthError("Mobilní klíč: ISDS vrátil neočekávaný stav přihlášení.")
-            if time.monotonic() > deadline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
                 raise IsdsAuthError("Mobilní klíč: přihlášení nebylo potvrzeno včas.")
-            time.sleep(poll_s)
+            time.sleep(min(poll_s, remaining))
         r = http.post("/as/processLogin", params=params, auth=(username, communication_code))
         if SESSION_COOKIE not in http.cookies:
             raise IsdsAuthError(f"Mobilní klíč: ISDS po potvrzení nevrátil {SESSION_COOKIE} (HTTP {r.status_code}).")
