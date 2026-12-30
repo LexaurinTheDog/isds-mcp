@@ -29,7 +29,7 @@ from isds_core import Environment
 
 METHODS = ("password", "mobile_key")
 # full      = odesílání i příjem (čtení a stahování přijatých zpráv)
-# send_sent = odesílání + seznam, doručenky a stažení odeslaných zpráv; přijaté zprávy nikdy
+# send_sent = odesílání, odeslané zprávy a doručenky, obálky nepřevzatých jen u účtu bez práva čtení
 # send_only = jen odesílání (příprava konceptu, vyhledání adresáta, odeslání)
 ACCESS_LEVELS = ("full", "send_sent", "send_only")  # widest to narrowest, used by _narrowed
 ACCESS_LABELS = {"full": "odesílání i příjem", "send_sent": "odesílání, odeslané a obálky nepřevzatých",

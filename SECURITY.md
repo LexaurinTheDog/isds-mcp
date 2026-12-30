@@ -20,11 +20,12 @@ Known limitation (trust boundary): a coding agent usually runs as the same OS us
 
 ## Access levels
 
-Profiles may be limited to `send_sent` or `send_only`. The server enforces the limit per tool. Before each operation on a limited profile it also checks the account's privileges via `GetUserInfoFromLogin`, which does not cause delivery. If a limited profile's account can read received messages, the server rejects it, because under Czech law (§ 17(3) Act 300/2008) listing received messages with such an account serves pending documents. Even with `allow_read_rights`, a limited profile never lists received messages.
+For `send_sent` and `send_only`, the server checks the account's privileges via `GetUserInfoFromLogin` before each mailbox operation. It rejects missing or ambiguous permissions. By default it also rejects accounts that can read incoming messages. Setting `allow_read_rights` to `true` lets such accounts perform otherwise permitted operations.
 
+**Upgrade from 0.4.2 to 0.4.3 or later.** With the override enabled, 0.4.2 allowed a `send_sent` profile to request the inbox list even when the account had read rights. From 0.4.3, the server refuses that request before contacting the inbox service. A `send_sent` profile may list pending envelopes (status 4) only with an account that lacks inbox read rights. A `send_only` profile cannot list messages.
 
-Changing or removing a saved profile invalidates its cached mobile session on the next operation. Limited profiles require unambiguous privilege data. For sent-only receipt access the authenticated mailbox must list the message as sent.
+Changing or removing a saved profile invalidates its cached mobile session on the next operation. For `send_sent`, the sender ID returned by `GetDeliveryInfo` must match the authenticated mailbox before the server returns events or saves a receipt.
 
 A draft binds the sender mailbox ID and profile revision. Submission checks both again and revalidates the approval under the send lock. A durable pending journal entry blocks automatic retries after interruption. Check the sent folder before attempting to resolve an uncertain outcome. Legacy journals only support exact draft fingerprint matches.
 
-Use matching server and setup versions when updating profiles. Recreate drafts from older versions and keep the same secret store when rotating credentials. See the [upgrade instructions](README.md#aktualizace-z-verze-040-a-starších).
+Use matching server and setup versions and keep the same secret store when rotating credentials. Recreate drafts prepared with 0.4.0 or earlier. See the [upgrade instructions](README.md#aktualizace).
