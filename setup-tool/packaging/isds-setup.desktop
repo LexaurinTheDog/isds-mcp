@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Datové schránky – nastavení
+Name[en]=Czech data boxes – setup
+Comment=Bezpečně uloží přihlašovací údaje k datové schránce a připojí isds-mcp k AI aplikaci
+Exec=@BIN@ --gui
+Terminal=false
+Categories=Utility;Office;
+Keywords=ISDS;datová schránka;MCP;
+StartupNotify=true

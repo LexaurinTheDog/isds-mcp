@@ -51,10 +51,14 @@ Nejjednodušší je průvodce **isds-setup**: jeden malý program bez instalace 
 
 | Systém | Soubor | Spuštění |
 |---|---|---|
-| macOS (Apple Silicon) | `isds-setup-aarch64-apple-darwin.tar.gz` | rozbalit, `./isds-setup` |
-| macOS (Intel) | `isds-setup-x86_64-apple-darwin.tar.gz` | rozbalit, `./isds-setup` |
+| macOS (Apple Silicon) | `isds-setup-aarch64-apple-darwin.app.zip` | rozbalit, dvojklik na `isds-setup.app` (do podepsání viz níže) |
+| macOS (Intel) | `isds-setup-x86_64-apple-darwin.app.zip` | rozbalit, dvojklik na `isds-setup.app` |
 | Windows | `isds-setup-x86_64-pc-windows-msvc.zip` | rozbalit, dvojklik na `isds-setup.exe` |
-| Linux | `isds-setup-x86_64-unknown-linux-gnu.tar.gz` | rozbalit, `./isds-setup` (bez klíčenky: `./isds-setup --soubor`) |
+| Linux | `isds-setup-x86_64-unknown-linux-gnu.tar.gz` | rozbalit, `./nainstalovat.sh` (přidá průvodce do nabídky aplikací), nebo rovnou `./isds-setup --gui` |
+
+Pro terminál jsou pro macOS k dispozici i samotné programy `isds-setup-<cíl>.tar.gz` (`./isds-setup --cli`), na Linuxu bez klíčenky `./isds-setup --soubor`.
+
+Aplikace pro macOS je zatím podepsaná jen lokálně (ad hoc), ne certifikátem Apple Developer ID a bez notarizace. macOS ji proto při prvním spuštění zablokuje: otevřete **Nastavení systému › Soukromí a zabezpečení** a u hlášky o `isds-setup` zvolte **Přesto otevřít**. Podepsaná a notarizovaná verze bude následovat. Windows SmartScreen může u nepodepsaného `isds-setup.exe` zobrazit varování: **Další informace › Přesto spustit**.
 
 Kontrolní součty jsou v souboru `SHA256SUMS` u vydání. Průvodce má pět kroků, údaje se zadávají bez zobrazení, ověří se zpětným čtením a v paměti se po uložení přepíší nulami. Zdrojový kód je ve složce [`setup-tool/`](setup-tool/).
 
