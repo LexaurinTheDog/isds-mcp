@@ -310,16 +310,16 @@ mod tests {
 mod live {
     //! Network tests against the public test environment with random, non-existent credentials; run with --ignored.
 
-    fn random(prefix: &str) -> String {
+    fn random() -> String {
         let mut b = [0u8; 12];
         getrandom::getrandom(&mut b).expect("random");
-        format!("{prefix}{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
+        format!("t{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
     }
 
     #[test]
     #[ignore]
     fn czebox_rejects_unknown_password_login() {
-        let r = super::password(&random("x"), &random("y"), true);
+        let r = super::password(&random(), &random(), true);
         assert!(matches!(r, Err(super::VerifyError::Rejected(_))));
     }
 
@@ -327,7 +327,7 @@ mod live {
     #[ignore]
     fn czebox_rejects_unknown_mobile_key_login() {
         let cancel = std::sync::atomic::AtomicBool::new(false);
-        let r = super::mobile_key(&random("x"), &random("y"), true, &cancel, || {});
+        let r = super::mobile_key(&random(), &random(), true, &cancel, || {});
         assert!(matches!(r, Err(super::VerifyError::Rejected(_)) | Err(super::VerifyError::Unavailable(_))));
     }
 }
