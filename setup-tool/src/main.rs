@@ -145,7 +145,10 @@ fn save_profile(
         store::write_private(&path, txt.as_bytes())
     })();
     if let Err(e) = result {
-        remove_credentials(store, &key)?;
+        // Keep the original error; a failed rollback is reported next to it, not instead of it.
+        if let Err(r) = remove_credentials(store, &key) {
+            return Err(format!("{e} (Částečně uložené údaje se nepodařilo odstranit: {r})"));
+        }
         return Err(e);
     }
     if let Some(previous) = old {

@@ -11,7 +11,7 @@ Design notes:
 - Sending is disabled unless `ISDS_ALLOW_SEND=true`. Drafts get a random id, are immutable, HMAC-signed (content, id and creation time) with a per-install key, expire after 24 h and are re-verified at send time. Terminal approvals are bound to the fingerprint the human was shown, expire after 15 minutes and are consumed before the send call; a send whose outcome is unknown (transport error) blocks automatic resend. `ISDS_REQUIRE_TERMINAL_APPROVAL=true` disables dialog approval. The approval dialog lists recipient and attachments first, with control, format and invisible Unicode characters removed; at most 20 drafts per dialog. Every send needs a human approval that no MCP tool can produce: an MCP elicitation dialog showing the full draft, or `isds-mcp approve <draft_id>` typed in an interactive terminal. Approvals are bound to one draft fingerprint; sending is serialised with a file lock and journaled.
 - Sender-controlled ISDS fields are stripped of control and bidi characters and length-capped; server instructions tell the model that message content is data, not instructions.
 - Downloaded files get Mark-of-the-Web (Windows) or the quarantine attribute (macOS). Mobilní klíč login requests are rate-limited (one per 60 s per profile).
-- Tools that log in to ISDS are not annotated read-only, because a login can deliver documents (zákon č. 300/2008 Sb., § 17 odst. 3).
+- Tools that log in to ISDS are not annotated read-only, because listing received messages (GetListOfReceivedMessages) with an account that has read rights serves documents (zákon č. 300/2008 Sb., § 17 odst. 3; ISDS Provozní řád, II.4), and the agent should not work with the box without the user knowing.
 - HTTP clients use `trust_env=False` (no proxy/CA/netrc from the environment), no redirects, TLS verification, bounded response size and strict base64.
 - Legacy environment passwords are accepted only with `ISDS_ALLOW_ENV_SECRETS=true` and are removed from the process environment at startup.
 - CI pins every action to a commit SHA, uses locked dependencies (`uv.lock`, `Cargo.lock`), runs `pip-audit`, checks each supported Rust build graph against OSV, and release binaries carry GitHub build-provenance attestations.
@@ -20,7 +20,7 @@ Known limitation (trust boundary): a coding agent usually runs as the same OS us
 
 ## Access levels
 
-Profiles may be limited to `send_sent` or `send_only`. The server enforces the limit per tool. Before each operation on a limited profile it also checks the account's privileges via `GetUserInfoFromLogin`, which does not cause delivery. If a limited profile's account can read received messages, the server rejects it, because under Czech law (§ 17(3) Act 300/2008) any login by such an account serves pending documents.
+Profiles may be limited to `send_sent` or `send_only`. The server enforces the limit per tool. Before each operation on a limited profile it also checks the account's privileges via `GetUserInfoFromLogin`, which does not cause delivery. If a limited profile's account can read received messages, the server rejects it, because under Czech law (§ 17(3) Act 300/2008) listing received messages with such an account serves pending documents. Even with `allow_read_rights`, a limited profile never lists received messages.
 
 
 Changing or removing a saved profile invalidates its cached mobile session on the next operation. Limited profiles require unambiguous privilege data. For sent-only receipt access the authenticated mailbox must list the message as sent.

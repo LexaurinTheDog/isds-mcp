@@ -106,12 +106,12 @@ pub fn write_private(p: &Path, data: &[u8]) -> Result<(), String> {
         }
         fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     }
-    let nonce = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    // Random name: two writes within the clock resolution (Windows ~15 ms) must not collide on create_new.
+    let mut rnd = [0u8; 12];
+    getrandom::getrandom(&mut rnd).map_err(|e| e.to_string())?;
+    let nonce: String = rnd.iter().map(|b| format!("{b:02x}")).collect();
     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("soubor");
-    let tmp = dir.join(format!(".{name}.{}.{nonce}.tmp", std::process::id()));
+    let tmp = dir.join(format!(".{name}.{nonce}.tmp"));
     let mut opts = fs::OpenOptions::new();
     opts.write(true).create_new(true);
     #[cfg(unix)]
@@ -156,8 +156,20 @@ pub fn file_load(p: &PathBuf) -> Result<Map<String, Value>, String> {
         ));
     }
     // SAFETY: getuid has no preconditions and cannot fail.
-    if md.uid() != unsafe { libc::getuid() } {
+    let uid = unsafe { libc::getuid() };
+    if md.uid() != uid {
         return Err(format!("{} nepatří aktuálnímu uživateli.", p.display()));
+    }
+    // The parent directory must be private as well, otherwise another user could swap the file.
+    if let Some(dir) = p.parent() {
+        let dmd = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+        if dmd.file_type().is_symlink() || dmd.uid() != uid || dmd.mode() & 0o022 != 0 {
+            return Err(format!(
+                "Složka {} není soukromá. Opravte: chmod 700 {}",
+                dir.display(),
+                dir.display()
+            ));
+        }
     }
     let mut txt = Zeroizing::new(String::new());
     f.read_to_string(&mut txt).map_err(|e| e.to_string())?;

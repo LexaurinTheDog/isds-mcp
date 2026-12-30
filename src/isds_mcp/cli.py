@@ -9,10 +9,12 @@ import contextlib
 import getpass
 import os
 import sys
+import time
 from secrets import token_hex
 
 from isds_core import Environment, IsdsClient, IsdsError, mobile_key
 
+from . import safety
 from .config import (
     ACCESS_LABELS,
     NAME_RE,
@@ -53,18 +55,15 @@ def _edit_profiles(settings: Settings):
         raise PermissionError(f"{path} je symbolický odkaz.")
     fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
     try:
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        data = load_profile_file(settings.state_dir)
-        if settings.refresh_profiles().profiles != settings.profiles:
-            raise RuntimeError("Profily se mezitím změnily. Spusťte příkaz znovu.")
-        yield data
+        safety.lock_fd(fd, time.monotonic() + 60, "Profily právě upravuje jiný proces (isds-mcp nebo isds-setup). "
+                                                  "Zkuste to za chvíli znovu.")
+        try:
+            data = load_profile_file(settings.state_dir)
+            if settings.refresh_profiles().profiles != settings.profiles:
+                raise RuntimeError("Profily se mezitím změnily. Spusťte příkaz znovu.")
+            yield data
+        finally:
+            safety.unlock_fd(fd)
     finally:
         os.close(fd)
 
@@ -96,9 +95,9 @@ def setup() -> int:
     if access != "full":
         print("\nPro omezený přístup použijte účet pověřené osoby, která v ISDS NEMÁ právo číst přijaté zprávy\n"
               "(jen „Posílat zprávy a číst odeslané“, „Vyhledávat schránky“, případně „Zobrazovat seznamy a\n"
-              "doručenky“). Přihlášení účtu s právem čtení doručuje dodané dokumenty (§ 17 odst. 3 zák. č.\n"
+              "doručenky“). Výpis přijatých zpráv účtem s právem čtení doručuje dodané dokumenty (§ 17 odst. 3 zák. č.\n"
               "300/2008 Sb.) a server takový účet u omezeného profilu odmítne.")
-        allow_read = _ask("Přesto povolit účet s právem čtení (přihlášení bude doručovat)? (a/n)", "n",
+        allow_read = _ask("Přesto povolit účet s právem čtení (jen odesílání a odeslané; přijaté nikdy nevypíše)? (a/n)", "n",
                           ("a", "n")) == "a"
     username = _ask("Přihlašovací jméno do datové schránky")
     if method == "mobile_key":
@@ -126,7 +125,8 @@ def setup() -> int:
                     raise RuntimeError("Uložené údaje se nepodařilo ověřit.")
             save_profile_file(s.state_dir, data)
         except Exception:
-            keychain_delete(key)
+            with contextlib.suppress(Exception):  # never replace the original error with a rollback error
+                keychain_delete(key)
             raise
         if old and old.source == "keychain":
             keychain_delete(old.credential_key)
@@ -166,7 +166,7 @@ def login(name: str) -> int:
           f"{yes(u['can_view_lists'])}, vyhledávat {yes(u['can_search'])}.")
     print(f"Nastavený přístup agenta: {ACCESS_LABELS[p.access]}.")
     if restricted:
-        print("POZOR: účet smí číst přijaté zprávy, takže každé jeho přihlášení doručuje dodané dokumenty.\n"
+        print("POZOR: účet smí číst přijaté zprávy; výpis přijatých zpráv by doručil dodané dokumenty.\n"
               + ("Profil to výslovně povoluje." if p.allow_read_rights else
                  "Server tento účet pro omezený profil odmítne. Použijte pověřenou osobu bez práva čtení."))
         return 0 if p.allow_read_rights else 1

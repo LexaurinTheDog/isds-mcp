@@ -56,12 +56,14 @@ def test_receipt_requires_authenticated_sent_list(account, tmp_path, monkeypatch
     save(access="send_sent")
     journal = {"result": "sent", "dm_id": "2", "profile": "other", "fingerprint": "other"}
     (tmp_path / "journal.jsonl").write_text(json.dumps(journal))
-    read = Mock(return_value=[])
-    monkeypatch.setattr(IsdsClient, "delivery_info", read)
-    assert server.isds_get_delivery_info("2", save_zfo=True)["error_type"] == "PermissionError"
-    read.assert_not_called()
+    senders = {"1": "abc1234", "2": "zzz9999"}  # the journal must not count: only ISDS attests the sender
+    monkeypatch.setattr(IsdsClient, "delivery_record", lambda self, i: (senders[i], []))
+    signed = Mock(return_value=b"zfo")
+    monkeypatch.setattr(IsdsClient, "signed_delivery_info", signed)
+    r = server.isds_get_delivery_info("2", save_zfo=True)
+    assert r["error_type"] == "PermissionError" and "events" not in r
+    signed.assert_not_called()
     assert server.isds_get_delivery_info("1")["status"] == "ok"
-    read.assert_called_once_with("1")
 
 
 @pytest.mark.parametrize("method", ["password", "mobile_key"])
@@ -134,6 +136,7 @@ def test_operation_denial_does_not_cancel_mobile_login(account, monkeypatch):
         return session
 
     monkeypatch.setattr(mobile_key, "login", login)
+    monkeypatch.setattr(IsdsClient, "delivery_record", lambda self, i: ("zzz9999", []))
     assert server.isds_login()["status"] == "ok"
     assert server.isds_get_delivery_info("2")["error_type"] == "PermissionError"
     assert server.isds_list_messages(direction="sent")["status"] == "ok"
@@ -220,3 +223,23 @@ def test_remove_reports_failed_credential_deletion(account, monkeypatch):
     with pytest.raises(RuntimeError, match="nesmazalo"):
         cli.remove("office")
     assert not server.settings().profiles
+
+
+def test_login_rate_limit_only_after_notification(account, monkeypatch):
+    save, _ = account
+    save(method="mobile_key")
+
+    def bad_code(*a, **k):
+        e = IsdsAuthError("neplatný kód")
+        e.notification_sent = False
+        raise e
+    monkeypatch.setattr(mobile_key, "login", bad_code)
+    assert server.isds_login()["error_type"] == "IsdsAuthError"
+    assert server.isds_login()["error_type"] == "IsdsAuthError"  # not rate-limited: nothing reached the phone
+
+    def timed_out(*a, **k):
+        raise IsdsAuthError("nepotvrzeno včas")
+    monkeypatch.setattr(mobile_key, "login", timed_out)
+    assert server.isds_login()["error_type"] == "IsdsAuthError"
+    r = server.isds_login()
+    assert r["status"] == "error" and "za" in r["message"]  # a notification was sent: wait

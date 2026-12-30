@@ -57,7 +57,7 @@ Security: https://github.com/LexaurinTheDog/isds-mcp/security
 | Výhrada | Odpověď |
 |---|---|
 | Skill odkazuje na server, který není součástí pluginu | Skill funguje jen s nástroji `isds_*`. Když chybí, odkáže uživatele na veřejný návod a nic nespouští. |
-| Nevratné akce | Skill vyžaduje výslovný souhlas uživatele před každým odesláním a před první prací se schránkou (přihlášení doručuje dokumenty). |
+| Nevratné akce | Skill vyžaduje výslovný souhlas uživatele před každým odesláním a před první prací se schránkou (výpis přijatých zpráv doručuje dokumenty). |
 
 ## Po podání
 

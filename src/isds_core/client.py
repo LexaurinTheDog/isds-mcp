@@ -39,7 +39,7 @@ DM_ID_RE = re.compile(r"^[0-9]{1,20}$")
 # Per ISDS spec the total size of one message is limited; most boxes accept 20 MB,
 # OVM recipients up to 50 MB (verify the current limit in the Provozní řád).
 DEFAULT_MAX_MESSAGE_BYTES = 20 * 1024 * 1024
-MAX_RESPONSE_BYTES = 80 * 1024 * 1024  # base64 of the largest message + envelope
+MAX_RESPONSE_BYTES = 100 * 1024 * 1024  # signed downloads base64 the message twice (~1.78× of 50 MB)
 # XML 1.0 permits only tab, line feed and carriage return among the C0 controls.
 _XML_ILLEGAL = re.compile("[" + "".join(chr(i) for i in range(32) if i not in (9, 10, 13)) + "]")
 
@@ -47,43 +47,88 @@ _XML_ILLEGAL = re.compile("[" + "".join(chr(i) for i in range(32) if i not in (9
 _PKCS7_DATA = bytes.fromhex("06092a864886f70d010701")
 
 
-def _der_len(buf: bytes, i: int) -> tuple[int | None, int]:
+def _der_len(buf: bytes, i: int, end: int) -> tuple[int | None, int]:
+    """Read a BER length at i; returns (length or None for indefinite, offset after it)."""
+    if i >= end:
+        raise ValueError("ZFO je zkrácené (chybí délka)")
     first = buf[i]
     if first < 0x80:
         return first, i + 1
     if first == 0x80:
-        return None, i + 1  # indefinite length
+        return None, i + 1
     n = first & 0x7F
-    if n > 4 or i + 1 + n > len(buf):
-        raise ValueError("neplatná délka ASN.1")
+    if n == 0x7F or n > 4 or i + 1 + n > end:
+        raise ValueError("ZFO: neplatná délka ASN.1")
     return int.from_bytes(buf[i + 1:i + 1 + n], "big"), i + 1 + n
 
 
-def zfo_content(zfo: bytes, limit: int = 64 * 1024 * 1024) -> bytes:
-    """Return the signed XML inside an ISDS ZFO (CMS SignedData, BER, possibly chunked OCTET STRING)."""
+def _octets(buf: bytes, i: int, end: int, out: bytearray, limit: int, depth: int = 0) -> int:
+    """Append the content of one OCTET STRING (primitive 0x04 or constructed 0x24, BER) at i; return next offset."""
+    if depth > 8:
+        raise ValueError("ZFO: příliš hluboké vnoření obsahu")
+    if i >= end:
+        raise ValueError("ZFO je zkrácené (chybí obsah)")
+    tag = buf[i]
+    length, i = _der_len(buf, i + 1, end)
+    if tag == 0x04:
+        if length is None or i + length > end:
+            raise ValueError("ZFO je zkrácené nebo poškozené")
+        if len(out) + length > limit:
+            raise ValueError("ZFO: obsah překračuje povolenou velikost")
+        out += buf[i:i + length]
+        return i + length
+    if tag != 0x24:
+        raise ValueError("ZFO: nepodporované kódování obsahu")
+    if length is not None:
+        stop = i + length
+        if stop > end:
+            raise ValueError("ZFO je zkrácené nebo poškozené")
+        while i < stop:
+            i = _octets(buf, i, stop, out, limit, depth + 1)
+        return stop
+    while True:
+        if i + 2 > end:
+            raise ValueError("ZFO je zkrácené (chybí ukončení obsahu)")
+        if buf[i] == 0 and buf[i + 1] == 0:
+            return i + 2
+        i = _octets(buf, i, end, out, limit, depth + 1)
+
+
+def zfo_content(zfo: bytes, limit: int = 80 * 1024 * 1024) -> bytes:
+    """Return the signed XML inside an ISDS ZFO (CMS SignedData, BER, possibly chunked OCTET STRING).
+
+    Every read is bounds-checked; truncated or malformed input raises ValueError, never IndexError, and never
+    returns partial content.
+    """
     pos = zfo.find(_PKCS7_DATA)
     if pos < 0:
         raise ValueError("ZFO neobsahuje data zprávy")
     i = pos + len(_PKCS7_DATA)
-    if zfo[i] != 0xA0:
+    end = len(zfo)
+    if i >= end or zfo[i] != 0xA0:
         raise ValueError("ZFO: chybí eContent")
-    _, i = _der_len(zfo, i + 1)
-    tag = zfo[i]
-    length, i = _der_len(zfo, i + 1)
-    if tag == 0x04 and length is not None:
-        return zfo[i:i + length]
-    if tag != 0x24 or length is not None:
-        raise ValueError("ZFO: nepodporované kódování obsahu")
+    length, i = _der_len(zfo, i + 1, end)
+    if length is not None:
+        if i + length > end:
+            raise ValueError("ZFO je zkrácené nebo poškozené")
+        end = i + length
     out = bytearray()
-    while i + 1 < len(zfo) and zfo[i:i + 2] != b"\x00\x00":
-        if zfo[i] != 0x04:
-            raise ValueError("ZFO: neočekávaný prvek obsahu")
-        n, i = _der_len(zfo, i + 1)
-        if n is None or i + n > len(zfo) or len(out) + n > limit:
-            raise ValueError("ZFO: poškozený obsah")
-        out += zfo[i:i + n]
-        i += n
+    i = _octets(zfo, i, end, out, limit)
+    if length is None and (i + 2 > len(zfo) or zfo[i:i + 2] != b"\x00\x00"):
+        raise ValueError("ZFO je zkrácené (chybí ukončení eContent)")
     return bytes(out)
+
+
+def _file_content(f, op: str) -> bytes:
+    """dmFile carries either dmEncodedContent (base64) or dmXMLContent (inline XML); never save an empty file."""
+    enc = f.find(_q("dmEncodedContent"))
+    if enc is not None:
+        return _b64(enc.text)
+    xml = f.find(_q("dmXMLContent"))
+    if xml is not None and len(xml):
+        from xml.etree.ElementTree import tostring
+        return b"".join(tostring(child, encoding="utf-8") for child in xml)
+    raise IsdsStatusError("PARSE", f"příloha {f.get('dmFileDescr') or ''} nemá obsah", op)
 
 
 def _b64(text: str | None) -> bytes:
@@ -159,7 +204,15 @@ def validate_dm_id(dm_id: str) -> str:
     return dm_id
 
 
-USER_AGENT = "isds-mcp/0.2 (+https://github.com/LexaurinTheDog/isds-mcp)"
+def _version() -> str:
+    try:
+        from importlib.metadata import version
+        return version("isds-mcp")
+    except Exception:  # noqa: BLE001 - running from a source tree
+        return "dev"
+
+
+USER_AGENT = f"isds-mcp/{_version()} (+https://github.com/LexaurinTheDog/isds-mcp)"
 
 
 class IsdsClient:
@@ -177,16 +230,24 @@ class IsdsClient:
         self.environment = Environment(environment)
         self._prefix = path_prefix
         self._owns_http = owns_http
+        self.verified_user: UserInfo | None = None  # set by callers that checked GetUserInfoFromLogin
+        self.last_search_truncated = False
         if http is not None:
             self._http = http
         else:
-            if not (username and password):
-                raise ValueError("Chybí přihlašovací jméno nebo heslo.")
-            self._http = httpx.Client(
-                base_url=self.environment.base_url, auth=(username, password), timeout=timeout,
-                transport=transport, headers={"User-Agent": USER_AGENT}, trust_env=False,
-                follow_redirects=False,
-            )
+            self._http = self.new_http(username, password, self.environment, timeout, transport)
+
+    @staticmethod
+    def new_http(username: str | None, password: str | None, environment: Environment | str,
+                 timeout: float = 60.0, transport: httpx.BaseTransport | None = None) -> httpx.Client:
+        """HTTP client for password login; can be shared by several IsdsClient(http=..., owns_http=False)."""
+        if not (username and password):
+            raise ValueError("Chybí přihlašovací jméno nebo heslo.")
+        return httpx.Client(
+            base_url=Environment(environment).base_url, auth=(username, password),
+            timeout=httpx.Timeout(timeout, connect=10.0, pool=10.0), transport=transport,
+            headers={"User-Agent": USER_AGENT}, trust_env=False, follow_redirects=False,
+        )
 
     @classmethod
     def from_session(cls, session) -> IsdsClient:
@@ -327,10 +388,12 @@ class IsdsClient:
         NOTE: for received messages this may mark it as delivered.
         """
         dm_id = validate_dm_id(dm_id)
+        zfo = None
         if sent:
             op = "SignedSentMessageDownload"
+            zfo = self.signed_message(dm_id, sent=True)
             try:
-                xml = zfo_content(self.signed_message(dm_id, sent=True))
+                xml = zfo_content(zfo)
                 # sent-message ZFOs wrap the v20 elements in the .../v20/SentMessage namespace
                 xml = xml.replace(f"{NS}/SentMessage".encode(), NS.encode())
                 body = ET.fromstring(xml, forbid_dtd=True)
@@ -339,14 +402,14 @@ class IsdsClient:
         else:
             op = "MessageDownload"
             body, _ = self._call_checked("operations", op, _el("dmID", dm_id))
-        returned = body.find(f".//{_q('dmReturnedMessage')}")
+        returned = body if body.tag == _q("dmReturnedMessage") else body.find(f".//{_q('dmReturnedMessage')}")
         if returned is None:
             raise IsdsStatusError("PARSE", "odpověď neobsahuje dmReturnedMessage", op)
         summary = self._summary(returned)
         summary.dm_id = summary.dm_id or dm_id
         files = []
         for f in returned.iter(_q("dmFile")):
-            raw = _b64(_text(f, "dmEncodedContent"))
+            raw = _file_content(f, op)
             files.append(Attachment(
                 filename=f.get("dmFileDescr") or f"priloha_{len(files) + 1}",
                 mime_type=f.get("dmMimeType"),
@@ -354,7 +417,7 @@ class IsdsClient:
                 size=len(raw),
                 content=raw,
             ))
-        return Message(summary=summary, attachments=files)
+        return Message(summary=summary, attachments=files, zfo=zfo)
 
     def message_envelope(self, dm_id: str) -> MessageSummary:
         """Envelope only (no attachments)."""
@@ -372,6 +435,7 @@ class IsdsClient:
 
     def credit_info(self, box_id: str) -> int | None:
         """Current credit of the box in haléře (DataBoxCreditInfo). Needs no read rights."""
+        box_id = validate_box_id(box_id)
         import datetime as _dt
         today = _dt.date.today()
         start = (today - _dt.timedelta(days=1)).isoformat()
@@ -383,6 +447,7 @@ class IsdsClient:
 
     def pdz_info(self, box_id: str) -> list[dict]:
         """Ways this box may pay for commercial messages (PDZInfo). Needs no read rights."""
+        box_id = validate_box_id(box_id)
         body, _ = self._call_checked("search", "PDZInfo", _el("PDZSender", box_id))
         fields = ("PDZType", "PDZRecip", "PDZPayer", "PDZExpire", "PDZCnt", "ODZIdent")
         return [{k: _text(r, k) for k in fields if _text(r, k) is not None} for r in body.iter(_q("dbPDZRecord"))]
@@ -392,11 +457,16 @@ class IsdsClient:
         body, _ = self._call_checked("access", "GetPasswordInfo", "<v20:dbDummy/>")
         return body.findtext(f".//{_q('pswExpDate')}") or None
 
-    def delivery_info(self, dm_id: str) -> list[DeliveryEvent]:
+    def delivery_record(self, dm_id: str) -> tuple[str | None, list[DeliveryEvent]]:
+        """GetDeliveryInfo: (sender box id, events). Does not serve documents."""
         dm_id = validate_dm_id(dm_id)
         body, _ = self._call_checked("info", "GetDeliveryInfo", _el("dmID", dm_id))
-        return [DeliveryEvent(time=_text(ev, "dmEventTime"), description=_text(ev, "dmEventDescr"))
-                for ev in body.iter(_q("dmEvent"))]
+        sender = (body.findtext(f".//{_q('dbIDSender')}") or "").strip().lower() or None
+        return sender, [DeliveryEvent(time=_text(ev, "dmEventTime"), description=_text(ev, "dmEventDescr"))
+                        for ev in body.iter(_q("dmEvent"))]
+
+    def delivery_info(self, dm_id: str) -> list[DeliveryEvent]:
+        return self.delivery_record(dm_id)[1]
 
     def signed_delivery_info(self, dm_id: str) -> bytes:
         """Signed delivery receipt (doručenka) as ZFO."""
@@ -440,12 +510,11 @@ class IsdsClient:
             raise ValueError("IČO musí mít 8 číslic.")
         xml = "<v20:dbOwnerInfo>" + _el("dbID", box_id) + _el("dbType", box_type) + _el("ic", ico and ico.strip()) \
             + _el("firmName", name) + "</v20:dbOwnerInfo>"
-        try:
-            body, _ = self._call_checked("search", "FindDataBox", xml)
-        except IsdsStatusError as e:
-            if e.code == "0002":  # no match
-                return []
-            raise
+        # 0002 = no match, 0003 = more than 100 matches (ISDS returns the first 100)
+        body, code = self._call_checked("search", "FindDataBox", xml, ok_codes=("0000", "0002", "0003"))
+        self.last_search_truncated = code == "0003"
+        if code == "0002":
+            return []
         return [self._box(i) for i in body.iter(_q("dbOwnerInfo"))]
 
     def search_databoxes(self, text: str, scope: str = "ALL", page: int = 0, page_size: int = 10) -> dict:

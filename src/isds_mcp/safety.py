@@ -15,6 +15,8 @@ import re
 import secrets
 import stat
 import sys
+import threading
+import time
 import unicodedata
 from pathlib import Path
 
@@ -30,12 +32,22 @@ def private_dir(path: Path) -> Path:
     if os.name != "nt":
         os.chmod(path, 0o700)
     else:
-        _restrict_windows_acl(path)
+        key = (os.path.normcase(str(path.resolve())), path.stat().st_ino)
+        with _acl_lock:
+            if key not in _acl_checked:
+                _restrict_windows_acl(path)
+                _acl_checked.add(key)
     return path
 
 
+# Directories whose ACL this process already verified, keyed by (path, file id). Setting a protected,
+# inheritable DACL makes Windows re-propagate it to every existing child, so it must not run on every call.
+_acl_checked: set[tuple[str, int]] = set()
+_acl_lock = threading.Lock()
+
+
 def _restrict_windows_acl(path: Path) -> None:
-    """Replace inherited and explicit grants with a protected, inheritable user-only ACL."""
+    """Ensure a protected, inheritable user-only ACL; rewrite it only when it differs."""
     import ntsecuritycon
     import pywintypes
     import win32api
@@ -47,6 +59,13 @@ def _restrict_windows_acl(path: Path) -> None:
     info = security.DACL_SECURITY_INFORMATION
     # pywin32 parses SECURITY_INFORMATION as a signed 32-bit C long.
     protected = -0x80000000  # PROTECTED_DACL_SECURITY_INFORMATION
+
+    def private(acl) -> bool:
+        descriptor = security.GetNamedSecurityInfo(str(path), security.SE_FILE_OBJECT, info)
+        actual = descriptor.GetSecurityDescriptorDacl()
+        return bool(descriptor.GetSecurityDescriptorControl()[0] & 0x1000 and actual is not None
+                    and actual.GetAceCount() == 1 and actual.GetAce(0) == acl.GetAce(0))
+
     try:
         token = security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
         try:
@@ -55,14 +74,45 @@ def _restrict_windows_acl(path: Path) -> None:
             token.Close()
         acl = security.ACL()
         acl.AddAccessAllowedAceEx(security.ACL_REVISION, flags, mask, sid)
+        if private(acl):
+            return
         security.SetNamedSecurityInfo(str(path), security.SE_FILE_OBJECT, info | protected, None, None, acl, None)
-        descriptor = security.GetNamedSecurityInfo(str(path), security.SE_FILE_OBJECT, info)
-        actual = descriptor.GetSecurityDescriptorDacl()
-        if (not descriptor.GetSecurityDescriptorControl()[0] & 0x1000 or actual is None or
-                actual.GetAceCount() != 1 or actual.GetAce(0) != acl.GetAce(0)):
+        if not private(acl):
             raise PermissionError(f"Složka {path} nemá soukromá oprávnění.")
     except pywintypes.error as e:
         raise PermissionError(f"Nelze zabezpečit oprávnění složky {path}.") from e
+
+
+def lock_fd(fd: int, deadline: float, busy: str) -> None:
+    """Exclusive cross-process lock on byte 0 of *fd*, polled until *deadline* (time.monotonic()).
+
+    Windows: msvcrt.LK_LOCK gives up after ~10 s with a bare OSError, so poll LK_NBLCK instead. Release with
+    unlock_fd(); on POSIX closing the descriptor releases the flock as well.
+    """
+    while True:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except OSError:
+            if time.monotonic() > deadline:
+                raise RuntimeError(busy) from None
+            time.sleep(0.2)
+
+
+def unlock_fd(fd: int) -> None:
+    if os.name == "nt":
+        import msvcrt
+        try:
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        except OSError:
+            pass
 
 
 def mark_downloaded(path: Path, source: str = "isds-mcp") -> None:
@@ -170,15 +220,40 @@ def read_regular(path: Path, max_bytes: int) -> bytes:
     return data
 
 
+def read_regular_from(path: Path, start: int, max_bytes: int) -> tuple[tuple[int, int], int, bytes]:
+    """Like read_regular, but return ((st_dev, st_ino), size, bytes from *start*); *max_bytes* caps the file size."""
+    if not _NOFOLLOW and path.is_symlink():
+        raise PermissionError(f"{path} je symbolický odkaz.")
+    fd = os.open(path, os.O_RDONLY | _NOFOLLOW | _BINARY)
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode):
+            raise PermissionError(f"{path} není běžný soubor.")
+        try:
+            now = os.stat(path, follow_symlinks=False)
+        except OSError:
+            now = None
+        if now is None or (now.st_dev, now.st_ino) != (st.st_dev, st.st_ino):
+            raise PermissionError(f"{path} se během otevírání změnil.")
+        if st.st_size > max_bytes:
+            raise ValueError(f"Soubor {path.name} má {st.st_size / 1048576:.1f} MB, limit je "
+                             f"{max_bytes / 1048576:.0f} MB.")
+        start = max(0, min(start, st.st_size))
+        f.seek(start)
+        data = f.read(st.st_size - start)
+    return (st.st_dev, st.st_ino), st.st_size, data
+
+
 # ------------------------------------------------------------------ filenames
-_WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+# Includes the superscript digits Windows also treats as device names (COM¹, LPT²...).
+_WIN_RESERVED = re.compile(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[0-9¹²³]")
 
 
 def safe_filename(name: str, fallback: str = "soubor") -> str:
     base = clean_text(Path(name.replace("\\", "/")).name, 200)
     safe = "".join(ch if ch.isalnum() or ch in "._- " else "_" for ch in base)
     safe = safe.strip(" .").lstrip(".")[:150].rstrip(" .")
-    if not safe or safe in (".", "..") or safe.split(".")[0].strip().upper() in _WIN_RESERVED:
+    if not safe or safe in (".", "..") or _WIN_RESERVED.fullmatch(safe.split(".")[0].strip().upper()):
         safe = f"{fallback}_{safe}" if safe and safe not in (".", "..") else fallback
     return safe
 

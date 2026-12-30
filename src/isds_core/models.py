@@ -65,6 +65,7 @@ class Attachment(_Dict):
 class Message(_Dict):
     summary: MessageSummary
     attachments: list[Attachment] = field(default_factory=list)
+    zfo: bytes | None = field(default=None, repr=False)  # signed form when it was downloaded anyway
 
     def to_dict(self) -> dict:
         return {**self.summary.to_dict(), "attachments": [a.to_dict() for a in self.attachments]}

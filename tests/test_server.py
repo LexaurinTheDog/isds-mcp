@@ -2,6 +2,7 @@ import asyncio
 import importlib
 import json
 import os
+import time
 
 import pytest
 
@@ -475,3 +476,222 @@ def test_search_databoxes_allowed_for_send_only(srv, monkeypatch):
     r = s.isds_search_databoxes("okresní soud")
     assert r["status"] == "ok" and r["results"][0]["box_id"] == "5h6abkg"
     assert s.isds_list_messages(direction="received")["status"] == "error"
+
+
+@pytest.mark.parametrize("privileges", [1, 2, 255])
+def test_pending_listing_refused_when_account_can_read(srv, tmp_path, monkeypatch, privileges):
+    """GetListOfReceivedMessages serves documents for an account with read rights (Provozní řád ISDS, II.4)."""
+    from isds_core.models import UserInfo
+    s, _ = srv
+    st = tmp_path / "state"
+    st.mkdir(exist_ok=True)
+    (st / "profiles.json").write_text(json.dumps({"default": "odes", "profiles": {"odes": {
+        "method": "password", "environment": "test", "access": "send_sent", "allow_read_rights": True}}}))
+    monkeypatch.setenv("ISDS_STATE_DIR", str(st))
+    s = importlib.reload(s)
+    monkeypatch.setattr(s.Settings, "profile", lambda self, name=None: _with_secret(self.profiles["odes"]))
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", privileges | 4 | 8))
+    called = []
+    monkeypatch.setattr(s.IsdsClient, "list_messages", lambda self, *a, **k: called.append(a) or [])
+    r = s.isds_list_messages(direction="received")
+    assert r["status"] == "error" and "GetListOfReceivedMessages" in r["message"], r
+    assert not called
+    assert s.isds_list_messages(direction="sent")["status"] == "ok"
+
+
+def _with_secret(p):
+    import dataclasses
+    p = dataclasses.replace(p) if dataclasses.is_dataclass(p) else p
+    try:
+        object.__setattr__(p, "username", lambda: "u")
+        object.__setattr__(p, "secret", lambda: "pw")
+    except (AttributeError, TypeError):
+        pass
+    return p
+
+
+def test_box_info_checks_rights_once(srv, monkeypatch):
+    from isds_core.models import BoxInfo, UserInfo
+    s, _ = srv
+    monkeypatch.setenv("ISDS_ACCESS", "send_only")
+    s = importlib.reload(s)
+    calls = []
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: calls.append(1) or UserInfo("ENTRUSTED_USER", 20))
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+    r = s.isds_get_box_info()
+    assert r["status"] == "ok" and r["user"]["privileges"] == 20 and len(calls) == 1
+
+
+def test_send_does_not_block_event_loop(srv, monkeypatch):
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true")
+    s._settings = None
+
+    def slow(self, msg):
+        time.sleep(0.6)
+        return "4242424"
+    monkeypatch.setattr(s.IsdsClient, "send_message", slow)
+    d = prepare(s, tmp)
+    approve(s, d["draft_id"])
+    ticks = []
+
+    async def main():
+        async def heartbeat():
+            for _ in range(10):
+                ticks.append(time.monotonic())
+                await asyncio.sleep(0.05)
+        hb = asyncio.create_task(heartbeat())
+        r = await s.isds_send_message(d["draft_id"])
+        await hb
+        return r
+    r = asyncio.run(main())
+    assert r["status"] == "ok" and r["dm_id"] == "4242424"
+    assert len(ticks) == 10 and max(b - a for a, b in zip(ticks, ticks[1:], strict=False)) < 0.3
+
+
+def test_failed_draft_cleanup_still_reports_sent(srv, monkeypatch):
+    import pathlib
+    s, tmp = srv
+    monkeypatch.setenv("ISDS_ALLOW_SEND", "true")
+    s._settings = None
+    calls = []
+    monkeypatch.setattr(s.IsdsClient, "send_message", lambda self, m: calls.append(m) or "5151515")
+    d = prepare(s, tmp)
+    approve(s, d["draft_id"])
+    real = pathlib.Path.unlink
+
+    def unlink(self, *a, **k):
+        if self.name == f"{d['draft_id']}.json":
+            raise PermissionError("locked")
+        return real(self, *a, **k)
+    monkeypatch.setattr(pathlib.Path, "unlink", unlink)
+    r = send(s, d["draft_id"])
+    assert r["status"] == "ok" and r["result"] == "sent" and r["dm_id"] == "5151515" and "warning" in r
+    assert len(calls) == 1
+    monkeypatch.setattr(pathlib.Path, "unlink", real)
+    approve(s, d["draft_id"])
+    again = send(s, d["draft_id"])
+    assert again.get("result") == "duplicate" and len(calls) == 1
+
+
+def test_journal_index_is_incremental_and_rebuilds_on_rewrite(srv, monkeypatch):
+    s, _ = srv
+    j = s._journal()
+    rows = [{"transaction_id": f"t{i}", "fingerprint": f"f{i}", "result": "sent", "dm_id": str(i), "pad": "x" * 200}
+            for i in range(3)]
+    for r in rows:
+        s.safety.append_private(j, json.dumps(r) + "\n")
+    assert set(s._sent_index()) == {"t0", "t1", "t2"}
+    reads = []
+    real = s.safety.read_regular_from
+    monkeypatch.setattr(s.safety, "read_regular_from", lambda p, a, m: reads.append(a) or real(p, a, m))
+    s.safety.append_private(j, json.dumps({"transaction_id": "t9", "fingerprint": "f9", "result": "pending"}) + "\n")
+    idx = s._sent_index()
+    assert set(idx) == {"t0", "t1", "t2", "t9"} and reads[-1] > 0  # only the tail was read
+    s.safety.append_private(j, json.dumps({"transaction_id": "t9", "fingerprint": "f9", "result": "failed"}) + "\n")
+    assert "t9" not in s._sent_index()
+    # rewriting earlier lines with the same length must trigger a full rebuild
+    data = j.read_bytes().replace(b'"t0"', b'"tX"')
+    with open(j, "r+b") as fh:  # same inode, same size: only the periodic full re-parse notices
+        fh.write(data)
+    s._journal_cache["built"] -= s._JOURNAL_FULL_EVERY_S + 1
+    s.safety.append_private(j, json.dumps({"transaction_id": "t5", "fingerprint": "f5", "result": "sent"}) + "\n")
+    idx = s._sent_index()
+    assert "tX" in idx and "t0" not in idx and "t5" in idx
+    j.write_bytes(b"")  # truncation
+    assert s._sent_index() == {}
+
+
+def test_journal_index_handles_line_without_newline(srv):
+    s, _ = srv
+    j = s._journal()
+    j.write_text(json.dumps({"transaction_id": "a", "fingerprint": "a", "result": "sent"}))
+    assert "a" in s._sent_index() and "a" in s._sent_index()
+
+
+def test_password_profile_reuses_http_connection(srv, monkeypatch):
+    from isds_core import BoxInfo
+    s, _ = srv
+    s._close_http_pool()
+    made = []
+    real = s.IsdsClient.new_http
+    monkeypatch.setattr(s.IsdsClient, "new_http", staticmethod(lambda *a, **k: made.append(1) or real(*a, **k)))
+    from isds_core.models import UserInfo
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", 255))
+    for _ in range(3):
+        assert s.isds_get_box_info()["status"] == "ok"
+    assert len(made) == 1
+    monkeypatch.setenv("ISDS_PASSWORD", "changed")
+    s = importlib.reload(s)
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", 255))
+    assert s.isds_get_box_info()["status"] == "ok"
+    assert len(made) == 2
+    s._close_http_pool()
+
+
+def test_delivery_info_limited_profile_one_lookup(srv, monkeypatch):
+    from isds_core import BoxInfo
+    from isds_core.models import UserInfo
+    s, _ = srv
+    monkeypatch.setenv("ISDS_ACCESS", "send_sent")
+    s = importlib.reload(s)
+    calls = []
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("ENTRUSTED_USER", 28))
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+    monkeypatch.setattr(s.IsdsClient, "list_messages", lambda *a, **k: calls.append("list") or [])
+    monkeypatch.setattr(s.IsdsClient, "delivery_record", lambda self, i: calls.append("dr") or ("abc1234", []))
+    assert s.isds_get_delivery_info("1234567")["status"] == "ok"
+    assert calls == ["dr"]
+
+
+def test_sending_options_auth_error_is_not_masked(srv, monkeypatch):
+    from isds_core import BoxInfo, IsdsAuthError
+    from isds_core.models import UserInfo
+    s, _ = srv
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", 255))
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+    called = []
+
+    def expired(self, b):
+        raise IsdsAuthError("relace vypršela")
+    monkeypatch.setattr(s.IsdsClient, "credit_info", expired)
+    monkeypatch.setattr(s.IsdsClient, "pdz_info", lambda self, b: called.append(1) or [])
+    r = s.isds_get_sending_options()
+    assert r["status"] == "error" and r["error_type"] == "IsdsAuthError" and not called
+
+
+def test_sending_options_warnings_are_sanitised(srv, monkeypatch):
+    from isds_core import BoxInfo, IsdsStatusError
+    from isds_core.models import UserInfo
+    s, _ = srv
+    monkeypatch.setattr(s.IsdsClient, "user_info", lambda self: UserInfo("PRIMARY_USER", 255))
+    monkeypatch.setattr(s.IsdsClient, "owner_info", lambda self: BoxInfo(box_id="abc1234"))
+
+    def bad(self, b):
+        raise IsdsStatusError("1058", "chyba\u202eevil\u200b", "DataBoxCreditInfo")
+    monkeypatch.setattr(s.IsdsClient, "credit_info", bad)
+    monkeypatch.setattr(s.IsdsClient, "pdz_info", lambda self, b: [])
+    monkeypatch.setattr(s.IsdsClient, "password_expiry", lambda self: None)
+    r = s.isds_get_sending_options()
+    assert r["status"] == "ok" and "\u202e" not in r["warnings"][0] and "\u200b" not in r["warnings"][0]
+
+
+def test_find_databox_reports_isds_truncation(srv, monkeypatch):
+    from isds_core import BoxInfo
+    s, _ = srv
+
+    def found(self, **k):
+        self.last_search_truncated = True
+        return [BoxInfo(box_id="abc1234")]
+    monkeypatch.setattr(s.IsdsClient, "find_databox", found)
+    r = s.isds_find_databox(name="úřad")
+    assert r["truncated"] and "100" in r["hint"]
+
+
+def test_duplicate_attachment_paths_normalised(srv):
+    s, tmp = srv
+    p = tmp / "files" / "podani.pdf"
+    r = s.isds_prepare_message("abc1234", "Věc", [str(p), str(tmp / "files" / "." / "podani.pdf")])
+    assert r["status"] == "error" and "vícekrát" in r["message"]
