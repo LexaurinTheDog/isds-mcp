@@ -251,6 +251,7 @@ fn run_cli(args: Vec<String>) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::fs;
     #[cfg(unix)]
     use store::{file_load, file_set};

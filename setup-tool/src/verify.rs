@@ -308,19 +308,26 @@ mod tests {
 
 #[cfg(test)]
 mod live {
-    /// Network test against the public test environment with made-up credentials; run with --ignored.
-    #[test]
-    #[ignore]
-    fn czebox_rejects_bogus_password() {
-        let r = super::password("neexistujici_uzivatel", "spatne-heslo", true);
-        assert!(matches!(r, Err(super::VerifyError::Rejected(_))), "{r:?}");
+    //! Network tests against the public test environment with random, non-existent credentials; run with --ignored.
+
+    fn random(prefix: &str) -> String {
+        let mut b = [0u8; 12];
+        getrandom::getrandom(&mut b).expect("random");
+        format!("{prefix}{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
     }
 
     #[test]
     #[ignore]
-    fn czebox_rejects_bogus_mobile_key() {
+    fn czebox_rejects_unknown_password_login() {
+        let r = super::password(&random("x"), &random("y"), true);
+        assert!(matches!(r, Err(super::VerifyError::Rejected(_))));
+    }
+
+    #[test]
+    #[ignore]
+    fn czebox_rejects_unknown_mobile_key_login() {
         let cancel = std::sync::atomic::AtomicBool::new(false);
-        let r = super::mobile_key("neexistujici_uzivatel", "spatny-kod", true, &cancel, || {});
-        assert!(matches!(r, Err(super::VerifyError::Rejected(_)) | Err(super::VerifyError::Unavailable(_))), "{r:?}");
+        let r = super::mobile_key(&random("x"), &random("y"), true, &cancel, || {});
+        assert!(matches!(r, Err(super::VerifyError::Rejected(_)) | Err(super::VerifyError::Unavailable(_))));
     }
 }

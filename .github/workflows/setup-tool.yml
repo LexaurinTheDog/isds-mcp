@@ -35,7 +35,7 @@ jobs:
           targets: ${{ matrix.target }}
           components: clippy
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config gnome-keyring dbus-x11
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libfontconfig1-dev libxkbcommon-dev pkg-config gnome-keyring dbus-x11
       - run: cargo clippy --locked --release --all-targets --target ${{ matrix.target }} -- -D warnings
       - run: cargo test --locked --release --target ${{ matrix.target }}
       - run: cargo build --locked --release --target ${{ matrix.target }} --bin isds-setup --example interop
