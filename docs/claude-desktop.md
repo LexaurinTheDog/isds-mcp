@@ -1,4 +1,4 @@
-# Připojení isds-mcp ke Claude Desktop (verze 0.4.2)
+# Připojení isds-mcp ke Claude Desktop (verze 0.4.3)
 
 Ověřeno 28. 12. 2026 na čistém macOS a Windows (GitHub Actions): instalace uv, `isds-mcp setup`, konfigurace a spuštění serveru se stejným prostředím, jaké má Claude Desktop. Samotná aplikace Claude Desktop se v testu nespouštěla.
 
@@ -12,10 +12,10 @@ Potom terminál zavřete a otevřete nový, jinak příkaz `uvx` nenajde.
 ## 2. Uložte přihlašovací údaje do klíčenky (jednou)
 
 ```
-uvx isds-mcp@0.4.2 setup
+uvx isds-mcp@0.4.3 setup
 ```
 
-Nebo spusťte program `isds-setup` z [vydání v0.4.2](https://github.com/LexaurinTheDog/isds-mcp/releases/tag/v0.4.2). Doporučený způsob přihlášení je Mobilní klíč eGovernmentu. Komunikační kód vygenerujete v portálu datové schránky: Nastavení › Možnosti přihlášení › Přihlášení Mobilním klíčem › Vygenerovat přístupové údaje. Údaje se uloží jen do Klíčenky (macOS) nebo Správce pověření (Windows).
+Nebo spusťte program `isds-setup` z [vydání v0.4.3](https://github.com/LexaurinTheDog/isds-mcp/releases/tag/v0.4.3). Doporučený způsob přihlášení je Mobilní klíč eGovernmentu. Komunikační kód vygenerujete v portálu datové schránky: Nastavení › Možnosti přihlášení › Přihlášení Mobilním klíčem › Vygenerovat přístupové údaje. Údaje se uloží jen do Klíčenky (macOS) nebo Správce pověření (Windows).
 
 ## 3. Zjistěte cestu k uvx
 
@@ -34,7 +34,7 @@ macOS:
   "mcpServers": {
     "isds": {
       "command": "/Users/jmeno/.local/bin/uvx",
-      "args": ["isds-mcp@0.4.2"],
+      "args": ["isds-mcp@0.4.3"],
       "env": { "ISDS_FILE_ROOTS": "/Users/jmeno/Podani" }
     }
   }
@@ -47,7 +47,7 @@ Windows:
   "mcpServers": {
     "isds": {
       "command": "C:\\Users\\jmeno\\.local\\bin\\uvx.exe",
-      "args": ["isds-mcp@0.4.2"],
+      "args": ["isds-mcp@0.4.3"],
       "env": { "ISDS_FILE_ROOTS": "C:\\Users\\jmeno\\Podani" }
     }
   }
@@ -68,6 +68,6 @@ Zkouška: „Přihlas mě do datové schránky a vypiš posledních 5 přijatýc
 ## Důležité
 
 - Výpis přijatých zpráv účtem s právem čtení doručí dodané dokumenty a může spustit lhůty. Ostatní úkony (odeslání, odeslané zprávy, vyhledání schránky) nedoručují.
-- Odeslání vždy schvalujete v dialogu aplikace; pokud se dialog neobjeví, v terminálu: `uvx isds-mcp@0.4.2 approve <draft_id>`.
+- Odeslání vždy schvalujete v dialogu aplikace; pokud se dialog neobjeví, v terminálu: `uvx isds-mcp@0.4.3 approve <draft_id>`.
 - Na dotaz Klíčenky (macOS) zvolte „Povolit“, ne „Vždy povolit“.
 - Server se nepřipojil: zkontrolujte cestu v `command` a log v Claude › Settings › Developer (macOS `~/Library/Logs/Claude/mcp-server-isds.log`, Windows `%APPDATA%\Claude\logs\`).
