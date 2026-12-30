@@ -58,7 +58,7 @@ Správa profilů (seznam, úprava, smazání) je samostatná a otevírá se z ú
 
 ## 6. Grafika a výkon
 
-- Knihovna se vybere podle spiku egui proti Slint (`docs/gui-spike.md`).
+- Knihovna: **Slint s `renderer-software`** podle spiku (`docs/gui-spike.md`). egui s OpenGL na VM bez GPU nenaběhlo a egui s wgpu bralo při odpočtu asi 5 % CPU. Atribuce Slint v okně „O aplikaci“.
 - Povinné:
   - okno se vykreslí i bez grafické karty, na vzdálené ploše (RDP) a ve virtuálním stroji;
   - když žádné vykreslování nefunguje, zobrazí se nativní dialog s nabídkou terminálového režimu;
