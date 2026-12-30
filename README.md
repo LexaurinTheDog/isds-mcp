@@ -58,6 +58,13 @@ Nejjednodušší je průvodce **isds-setup**: jeden malý program bez instalace 
 
 Kontrolní součty jsou v souboru `SHA256SUMS` u vydání. Průvodce má pět kroků, údaje se zadávají bez zobrazení, ověří se zpětným čtením a v paměti se po uložení přepíší nulami. Zdrojový kód je ve složce [`setup-tool/`](setup-tool/).
 
+**Grafický průvodce.** Spuštěný dvojklikem (nebo s volbou `--gui`) otevře `isds-setup` okno se třemi kroky: přidat schránku, ověřit přihlášení a připojit aplikaci. Z terminálu se spustí textový průvodce, vynutit ho lze volbou `--cli`. Okno:
+
+- ověří přihlášení heslem i Mobilním klíčem přímo, bez Pythonu, a to jen operacemi `GetOwnerInfoFromLogin` a `GetUserInfoFromLogin`, které nezpůsobují doručení; profil uloží až po úspěšném ověření (nebo na výslovnou volbu „Uložit bez ověření“);
+- ukáže práva účtu a omezený profil s účtem, který smí číst přijaté zprávy, neuloží;
+- zapíše nastavení serveru do Claude Desktop, Cursoru nebo Codexu, se zálohou původního souboru, včetně složky s podáními a povolení odesílání;
+- vykresluje se procesorem bez grafické karty, takže funguje i přes vzdálenou plochu a ve virtuálních strojích.
+
 Na macOS se při spuštění serveru objeví dialog Klíčenky „python chce použít důvěrné informace…“. Zvolte **Povolit**, ne „Vždy povolit“: Klíčenka povoluje přístup programu `python`, ne konkrétnímu serveru, takže „Vždy povolit“ by bez dotazu pustil k heslu i jiný skript spuštěný stejným Pythonem (například agentem). Na Windows a Linuxu může položku číst každý proces přihlášeného uživatele.
 
 **Doporučení: přihlašujte se Mobilním klíčem.** Každé přihlášení potvrzujete v telefonu, takže samotný komunikační kód k přístupu nestačí. U přihlášení heslem je hranicí bezpečnosti váš uživatelský účet: agent, který smí spouštět libovolné příkazy, by se k heslu dostat mohl.

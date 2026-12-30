@@ -53,7 +53,7 @@ Správa profilů (seznam, úprava, smazání) je samostatná a otevírá se z ú
 - Kontrola zapsaného příkazu: MCP `initialize` a `tools/list`, nic se zprávami. Výsledek rozlišuje „server funguje“ a „klient načetl změnu (restartujte aplikaci)“.
 - Prostředí Pythonu: uv se hledá na známých absolutních cestách. Když chybí, průvodce po potvrzení nainstaluje oficiální archiv z GitHub Release s otiskem SHA-256 zapečeným v binárce. Nikdy nespouští `curl | sh`.
 - Doplněk pro Claude Desktop: balíček `isds-mcp.mcpb` (`server.type: "uv"`) bez citlivého `user_config`. Hesla dál čte z klíčenky.
-- Na macOS průvodce předem upozorní, že při prvním spuštění agenta se systém zeptá na přístup ke klíčence („Vždy povolit“).
+- Na macOS průvodce předem upozorní, že při prvním spuštění agenta se systém zeptá na přístup ke klíčence; volit „Povolit“, ne „Vždy povolit“ (viz README).
 
 ## 6. Grafika a výkon
 

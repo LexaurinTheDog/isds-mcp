@@ -7,12 +7,13 @@ export struct ClientRow { label: string, status: string, available: bool }
 component Heading inherits Text { font-size: 20px; font-weight: 700; wrap: word-wrap; }
 component Note inherits Text { wrap: word-wrap; color: #555; }
 component Error inherits Text { wrap: word-wrap; color: #b00020; }
-component Field inherits Text { vertical-alignment: center; min-width: 170px; }
+component Field inherits Text { vertical-alignment: center; min-width: 170px; max-width: 170px; }
+component Value inherits Text { vertical-alignment: center; horizontal-alignment: left; horizontal-stretch: 1; wrap: word-wrap; }
 
 export component App inherits Window {
     title: "Datové schránky – nastavení isds-mcp";
     preferred-width: 640px;
-    preferred-height: 600px;
+    preferred-height: 540px;
     min-width: 480px;
     min-height: 460px;
     default-font-size: 14px;
@@ -200,6 +201,7 @@ export component App inherits Window {
             TextEdit { text: snippet; read-only: true; min-height: 110px; vertical-stretch: 1; font-size: 12px; }
             HorizontalBox {
                 Button { text: "Zpět na úvod"; clicked => { page = 0; } }
+                Rectangle { horizontal-stretch: 1; }
             }
         }
 
@@ -208,16 +210,16 @@ export component App inherits Window {
             Heading { text: "O aplikaci"; }
             Text { text: "isds-setup " + version; font-weight: 600; }
             Note { text: "Průvodce nastavením serveru isds-mcp pro české datové schránky."; }
-            HorizontalBox { padding: 0; Field { text: "Autor:"; } Text { text: "JUDr. Vojtěch Říha, Ph.D."; } }
-            HorizontalBox { padding: 0; Field { text: "Organizace:"; } Text { text: "RIHA legal advokátní kancelář s.r.o."; wrap: word-wrap; } }
-            HorizontalBox { padding: 0; Field { text: "Licence:"; } Text { text: "MIT"; } }
+            HorizontalBox { padding: 0; Field { text: "Autor:"; } Value { text: "JUDr. Vojtěch Říha, Ph.D."; } }
+            HorizontalBox { padding: 0; Field { text: "Organizace:"; } Value { text: "RIHA legal advokátní kancelář s.r.o."; } }
+            HorizontalBox { padding: 0; Field { text: "Licence:"; } Value { text: "MIT"; } }
             HorizontalBox { padding: 0;
                 Field { text: "Zdrojový kód:"; }
-                Button { text: "github.com/LexaurinTheDog/isds-mcp"; clicked => { open-url("https://github.com/LexaurinTheDog/isds-mcp"); } }
+                Button { text: "github.com/LexaurinTheDog/isds-mcp"; horizontal-stretch: 0; clicked => { open-url("https://github.com/LexaurinTheDog/isds-mcp"); } }
             }
             AboutSlint { max-height: 160px; }
             Rectangle { vertical-stretch: 1; }
-            HorizontalBox { Button { text: "Zpět"; clicked => { page = 0; } } }
+            HorizontalBox { Button { text: "Zpět"; clicked => { page = 0; } } Rectangle { horizontal-stretch: 1; } }
         }
     }
 }

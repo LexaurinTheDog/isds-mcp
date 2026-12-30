@@ -30,9 +30,23 @@ for attempt in range(3):
             raise
         time.sleep(2 ** attempt)
 
+def informational(vuln_id: str) -> str | None:
+    """RustSec "unmaintained"/"unsound"-style notices carry no vulnerability; report them without failing."""
+    with urllib.request.urlopen(f"https://api.osv.dev/v1/vulns/{vuln_id}", timeout=30) as response:
+        detail = json.load(response)
+    kinds = {(a.get("database_specific") or {}).get("informational") for a in detail.get("affected", [])}
+    kinds |= {(detail.get("database_specific") or {}).get("informational")}
+    kinds.discard(None)
+    return ",".join(sorted(kinds)) or None
+
+
 found = False
 for (name, version), result in zip(packages, results, strict=True):
     for advisory in result.get("vulns", []):
+        kind = informational(advisory["id"])
+        if kind:
+            print(f"warning: {name} {version} {advisory['id']} ({kind})")
+            continue
         found = True
         print(name, version, advisory["id"])
 print(f"Checked {len(packages)} dependencies for {sys.argv[1]}")

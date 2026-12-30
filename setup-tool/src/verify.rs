@@ -305,3 +305,22 @@ mod tests {
         assert_eq!(pct("https://x.cz/a b"), "https%3A%2F%2Fx.cz%2Fa%20b");
     }
 }
+
+#[cfg(test)]
+mod live {
+    /// Network test against the public test environment with made-up credentials; run with --ignored.
+    #[test]
+    #[ignore]
+    fn czebox_rejects_bogus_password() {
+        let r = super::password("neexistujici_uzivatel", "spatne-heslo", true);
+        assert!(matches!(r, Err(super::VerifyError::Rejected(_))), "{r:?}");
+    }
+
+    #[test]
+    #[ignore]
+    fn czebox_rejects_bogus_mobile_key() {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let r = super::mobile_key("neexistujici_uzivatel", "spatny-kod", true, &cancel, || {});
+        assert!(matches!(r, Err(super::VerifyError::Rejected(_)) | Err(super::VerifyError::Unavailable(_))), "{r:?}");
+    }
+}
