@@ -1,0 +1,223 @@
+// Grafický průvodce isds-setup. Vykresluje se softwarově (bez GPU), překresluje se jen při změně.
+import { Button, LineEdit, ComboBox, CheckBox, TextEdit, ScrollView, AboutSlint, VerticalBox, HorizontalBox } from "std-widgets.slint";
+
+export struct ProfileRow { name: string, detail: string }
+export struct ClientRow { label: string, status: string, available: bool }
+
+component Heading inherits Text { font-size: 20px; font-weight: 700; wrap: word-wrap; }
+component Note inherits Text { wrap: word-wrap; color: #555; }
+component Error inherits Text { wrap: word-wrap; color: #b00020; }
+component Field inherits Text { vertical-alignment: center; min-width: 170px; }
+
+export component App inherits Window {
+    title: "Datové schránky – nastavení isds-mcp";
+    preferred-width: 640px;
+    preferred-height: 600px;
+    min-width: 480px;
+    min-height: 460px;
+    default-font-size: 14px;
+
+    in property <string> version;
+    in-out property <int> page: 0;
+    // úvod
+    in property <[ProfileRow]> profiles;
+    in property <string> store-label;
+    in-out property <string> pending-delete;
+    in property <string> home-message;
+    // přidání
+    in-out property <int> method: 0;     // 0 Mobilní klíč, 1 heslo
+    in-out property <int> access: 0;     // 0 plný, 1 odesílání + odeslané, 2 jen odesílání
+    in-out property <string> username;
+    in-out property <string> secret;
+    in-out property <bool> advanced;
+    in-out property <bool> test-env;
+    in-out property <string> profile-name;
+    in-out property <bool> allow-read;
+    in-out property <bool> make-default: true;
+    in property <bool> has-profiles;
+    in property <string> add-error;
+    // ověření
+    in property <bool> busy;
+    in property <string> verify-status;
+    in property <string> verify-error;
+    in property <bool> can-retry-later;
+    in property <string> rights;
+    in property <bool> saved;
+    // připojení
+    in property <string> uvx-path;
+    in-out property <string> folder;
+    in-out property <bool> allow-send;
+    in property <[ClientRow]> clients;
+    in property <string> connect-message;
+    in property <string> snippet;
+
+    callback add-new();
+    callback delete-profile(string);
+    callback open-connect();
+    callback validate-add();
+    callback verify-and-save();
+    callback save-unverified();
+    callback cancel-verify();
+    callback mobile-waiting();
+    callback verify-finished();
+    callback verified-ok();
+    callback pick-folder();
+    callback connect-client(int);
+    callback refresh-snippet();
+    callback open-url(string);
+
+    property <bool> limited: access != 0;
+
+    VerticalBox {
+        // ------------------------------------------------------------ 0 úvod
+        if page == 0: VerticalBox {
+            Heading { text: "Datové schránky pro AI agenty"; }
+            Note { text: "Průvodce bezpečně uloží přihlašovací údaje do úložiště systému (" + store-label + ") a připojí server isds-mcp k vaší aplikaci. Údaje se nikam neodesílají a agent je nikdy neuvidí."; }
+            if home-message != "": Note { text: home-message; }
+            if profiles.length > 0: Text { text: "Uložené schránky"; font-weight: 600; }
+            ScrollView {
+                min-height: 60px;
+                VerticalLayout {
+                    spacing: 6px;
+                    for p in profiles: HorizontalBox {
+                        padding: 0;
+                        Text { text: p.name; font-weight: 600; vertical-alignment: center; min-width: 110px; }
+                        Note { text: p.detail; vertical-alignment: center; horizontal-stretch: 1; }
+                        Button {
+                            text: pending-delete == p.name ? "Opravdu smazat" : "Smazat";
+                            accessible-description: "Smazat profil " + p.name + " včetně uložených údajů";
+                            clicked => {
+                                if (pending-delete == p.name) { delete-profile(p.name); pending-delete = ""; }
+                                else { pending-delete = p.name; }
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalBox {
+                Button { text: "Přidat datovou schránku"; primary: true; clicked => { add-new(); } }
+                if has-profiles: Button { text: "Připojit aplikaci"; clicked => { open-connect(); } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "O aplikaci"; clicked => { page = 4; } }
+            }
+        }
+
+        // ------------------------------------------------------------ 1 přidat schránku
+        if page == 1: VerticalBox {
+            Heading { text: "Krok 1 ze 3: Přidat datovou schránku"; }
+            HorizontalBox { padding: 0;
+                Field { text: "Způsob přihlášení:"; }
+                ComboBox { model: ["Mobilní klíč eGovernmentu (doporučeno)", "Jméno a heslo"]; current-index <=> method; horizontal-stretch: 1; }
+            }
+            HorizontalBox { padding: 0;
+                Field { text: "Co smí agent dělat:"; }
+                ComboBox { model: ["Odesílat i číst přijaté zprávy", "Odesílat a vidět odeslané zprávy", "Jen odesílat"]; current-index <=> access; horizontal-stretch: 1; }
+            }
+            if limited: Note {
+                text: "Pro omezený přístup použijte pověřenou osobu bez práva číst přijaté zprávy. Pokud by účet toto právo měl, první stažení seznamu došlých zpráv by doručilo dodané dokumenty (§ 17 odst. 3 zák. č. 300/2008 Sb.). Server takový účet odmítne.";
+            }
+            HorizontalBox { padding: 0;
+                Field { text: "Přihlašovací jméno:"; }
+                LineEdit { text <=> username; accessible-label: "Přihlašovací jméno do datové schránky"; horizontal-stretch: 1; }
+            }
+            HorizontalBox { padding: 0;
+                Field { text: method == 0 ? "Komunikační kód:" : "Heslo:"; }
+                LineEdit { text <=> secret; input-type: password; accessible-label: method == 0 ? "Komunikační kód Mobilního klíče" : "Heslo do datové schránky"; horizontal-stretch: 1; }
+            }
+            if method == 0: Note {
+                text: "Komunikační kód vygenerujete v portálu datové schránky: Nastavení › Možnosti přihlášení › Přihlášení Mobilním klíčem › Přihlašování ostatních aplikací › Vygenerovat přístupové údaje.";
+            }
+            CheckBox { text: "Pokročilé nastavení"; checked <=> advanced; }
+            if advanced: VerticalBox { padding: 0;
+                HorizontalBox { padding: 0;
+                    Field { text: "Název profilu:"; }
+                    LineEdit { text <=> profile-name; accessible-label: "Název profilu"; horizontal-stretch: 1; }
+                }
+                CheckBox { text: "Testovací prostředí (czebox.cz)"; checked <=> test-env; }
+                if has-profiles: CheckBox { text: "Nastavit jako výchozí profil"; checked <=> make-default; }
+                if limited: CheckBox { text: "Výjimečně povolit účet s právem číst (vím, co dělám)"; checked <=> allow-read; }
+            }
+            if add-error != "": Error { text: add-error; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalBox {
+                Button { text: "Zpět"; clicked => { secret = ""; page = 0; } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Pokračovat"; primary: true; clicked => { validate-add(); } }
+            }
+        }
+
+        // ------------------------------------------------------------ 2 ověřit
+        if page == 2: VerticalBox {
+            Heading { text: "Krok 2 ze 3: Ověřit přihlášení"; }
+            Note {
+                text: "Průvodce se přihlásí do ISDS a zjistí jen název schránky a vaše oprávnění (operace GetOwnerInfoFromLogin a GetUserInfoFromLogin). Ověření nestahuje seznam zpráv, nic neotevírá ani neodesílá a podle dokumentace ISDS nezpůsobuje doručení.";
+            }
+            if verify-status != "": Text { text: verify-status; wrap: word-wrap; font-weight: 600; }
+            if rights != "": Text { text: rights; wrap: word-wrap; }
+            if verify-error != "": Error { text: verify-error; }
+            Rectangle { vertical-stretch: 1; }
+            if busy: HorizontalBox {
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Zrušit"; clicked => { cancel-verify(); } }
+            }
+            if !busy && !saved: HorizontalBox {
+                Button { text: "Zpět"; clicked => { page = 1; } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Uložit bez ověření"; clicked => { save-unverified(); } }
+                Button { text: can-retry-later ? "Zkusit znovu" : "Ověřit a uložit"; primary: true; clicked => { verify-and-save(); } }
+            }
+            if saved: HorizontalBox {
+                Button { text: "Hotovo"; clicked => { page = 0; } }
+                Rectangle { horizontal-stretch: 1; }
+                Button { text: "Pokračovat: připojit aplikaci"; primary: true; clicked => { open-connect(); } }
+            }
+        }
+
+        // ------------------------------------------------------------ 3 připojit aplikaci
+        if page == 3: VerticalBox {
+            Heading { text: "Krok 3 ze 3: Připojit aplikaci"; }
+            if uvx-path == "": Error {
+                text: "Na počítači chybí nástroj uv, kterým aplikace server spouští. Nainstalujte ho podle návodu a průvodce otevřete znovu.";
+            }
+            if uvx-path == "": HorizontalBox { padding: 0;
+                Button { text: "Otevřít návod k instalaci uv"; clicked => { open-url("https://docs.astral.sh/uv/getting-started/installation/"); } }
+            }
+            if uvx-path != "": Note { text: "Server se spustí přes: " + uvx-path; }
+            HorizontalBox { padding: 0;
+                Field { text: "Složka s podáními:"; }
+                LineEdit { text <=> folder; placeholder-text: "nepovinné – odsud smí agent přikládat soubory"; horizontal-stretch: 1; edited => { refresh-snippet(); } }
+                Button { text: "Vybrat…"; clicked => { pick-folder(); } }
+            }
+            CheckBox { text: "Povolit agentovi odesílat datové zprávy"; checked <=> allow-send; toggled => { refresh-snippet(); } }
+            if allow-send: Note { text: "Odeslání datové zprávy má právní účinky. Agent musí každé odeslání předem ukázat ke schválení; povolení platí pro všechny uložené schránky v této aplikaci."; }
+            for c[i] in clients: HorizontalBox { padding: 0;
+                Text { text: c.label; font-weight: 600; vertical-alignment: center; min-width: 130px; }
+                Note { text: c.status; vertical-alignment: center; horizontal-stretch: 1; }
+                Button { text: "Připojit"; enabled: c.available && uvx-path != ""; clicked => { connect-client(i); } }
+            }
+            if connect-message != "": Text { text: connect-message; wrap: word-wrap; }
+            Note { text: "Jiná aplikace? Zkopírujte toto nastavení:"; }
+            TextEdit { text: snippet; read-only: true; min-height: 110px; vertical-stretch: 1; font-size: 12px; }
+            HorizontalBox {
+                Button { text: "Zpět na úvod"; clicked => { page = 0; } }
+            }
+        }
+
+        // ------------------------------------------------------------ 4 o aplikaci
+        if page == 4: VerticalBox {
+            Heading { text: "O aplikaci"; }
+            Text { text: "isds-setup " + version; font-weight: 600; }
+            Note { text: "Průvodce nastavením serveru isds-mcp pro české datové schránky."; }
+            HorizontalBox { padding: 0; Field { text: "Autor:"; } Text { text: "JUDr. Vojtěch Říha, Ph.D."; } }
+            HorizontalBox { padding: 0; Field { text: "Organizace:"; } Text { text: "RIHA legal advokátní kancelář s.r.o."; wrap: word-wrap; } }
+            HorizontalBox { padding: 0; Field { text: "Licence:"; } Text { text: "MIT"; } }
+            HorizontalBox { padding: 0;
+                Field { text: "Zdrojový kód:"; }
+                Button { text: "github.com/LexaurinTheDog/isds-mcp"; clicked => { open-url("https://github.com/LexaurinTheDog/isds-mcp"); } }
+            }
+            AboutSlint { max-height: 160px; }
+            Rectangle { vertical-stretch: 1; }
+            HorizontalBox { Button { text: "Zpět"; clicked => { page = 0; } } }
+        }
+    }
+}

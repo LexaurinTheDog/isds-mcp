@@ -16,23 +16,22 @@ Stav: návrh po přezkumu rady modelů (30. 12. 2026). Hlavní požadavky jsou d
 - Příkaz `isds-mcp login --json` nevznikne. Python `login` zůstává jen pro terminál (`_require_tty`).
 - Shodu Rustu s Pythonem hlídá rozšířený `interop_check.py` proti czebox.cz v CI.
 
-## 2. Ukládání: nanečisto → ověřit → aktivovat
+## 2. Ukládání: nejdřív ověřit, pak uložit
 
-- Nové údaje se uloží jako kandidátní revize v klíčence. Běžící server je nevidí.
-- Po úspěšném ověření se pod krátkým zámkem atomicky aktivují, teprve potom se smažou staré údaje. Na potvrzení v telefonu se pod zámkem nečeká.
-- Při zrušení nebo chybě se maže jen kandidát. Funkční starý profil zůstává.
+- Ověření proběhne s údaji v paměti, ještě před zápisem do klíčenky. Stávající profil se do té doby nemění.
+- Teprve po úspěšném ověření se nová revize uloží (`save_profile`: zámek, kontrola souběžné změny, atomický zápis) a staré údaje se smažou.
 - Chyby se rozlišují:
-  - odmítnuté údaje → nabídnout opravu nebo smazání kandidáta;
-  - síť, odstávka ISDS, chyba TLS nebo vypršený časový limit Mobilního klíče → „Zkusit později“, nic nemazat.
+  - odmítnuté údaje → oprava tlačítkem Zpět;
+  - síť, odstávka ISDS, chyba TLS nebo vypršený časový limit Mobilního klíče → „Zkusit znovu“, nic se nemaže.
 - Přihlášení se nikdy automaticky neopakuje, opakované pokusy mohou účet zablokovat.
 
 ## 3. Ochrana podle § 17 odst. 3 zák. č. 300/2008 Sb.
 
 - Úroveň přístupu se volí před ověřením. Pořadí se nemění.
-- U omezených profilů (`send_sent`, `send_only`) se před ověřením zobrazí výslovné potvrzení. „Ověření je přihlášení. Má-li účet právo číst doručené zprávy, tímto přihlášením se doručí.“
+- Ověření volá jen `GetOwnerInfoFromLogin` a `GetUserInfoFromLogin`. Podle dokumentace webových služeb ISDS tyto operace nezpůsobují doručení. U aplikací třetích stran ho způsobí až stažení seznamu došlých zpráv (Provozní řád ISDS, kap. II.4). Proto okno jen informuje a nevyžaduje zvláštní potvrzení; průvodce seznam zpráv nikdy nestahuje.
+- U omezených profilů (`send_sent`, `send_only`) okno vysvětlí, proč je potřeba pověřená osoba bez práva číst. Když ověření ukáže, že účet toto právo má, profil se neuloží (stejně jako to odmítne server), pokud uživatel výslovně nepovolil `allow_read_rights`.
 - Vedle ověření je tlačítko „Uložit bez ověření“.
-- Rust průvodce dostane volbu `allow_read_rights` kvůli shodě s `cli.py`.
-- Výsledek ukazuje účinná oprávnění jako průnik tří věcí: práv účtu v ISDS, úrovně profilu a nastavení klienta (zapnuté odesílání, povolené složky). Hláška „přihlášeno“ se nesmí vykládat jako „smí odesílat“.
+- Výsledek ukazuje práva účtu v ISDS. Odesílání musí být navíc povolené v kroku 3 (`ISDS_ALLOW_SEND`), hláška „přihlášeno“ tedy neznamená „smí odesílat“.
 
 ## 4. Tři kroky místo sedmi obrazovek
 
