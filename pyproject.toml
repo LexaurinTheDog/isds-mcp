@@ -1,6 +1,6 @@
 [project]
 name = "isds-mcp"
-version = "0.4.3"
+version = "0.5.0"
 description = "MCP server and Python library for Czech data boxes (ISDS, datové schránky)"
 readme = "README.md"
 license = "MIT"

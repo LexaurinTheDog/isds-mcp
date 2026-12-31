@@ -87,7 +87,7 @@ Další příkazy: `isds-mcp profiles`, `isds-mcp login <profil>` (test přihlá
 
 #### Claude Code
 ```bash
-claude mcp add isds -- uvx isds-mcp@0.4.3
+claude mcp add isds -- uvx isds-mcp@0.5.0
 ```
 Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```
@@ -98,7 +98,7 @@ Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```toml
 [mcp_servers.isds]
 command = "uvx"
-args = ["isds-mcp@0.4.3"]
+args = ["isds-mcp@0.5.0"]
 ```
 
 #### Claude Desktop
@@ -106,7 +106,7 @@ Podrobný ověřený návod: [docs/claude-desktop.md](docs/claude-desktop.md). N
 
 #### Cursor, Gemini CLI, VS Code
 ```json
-{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.4.3"] } } }
+{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.5.0"] } } }
 ```
 
 ## Přihlášení
@@ -219,7 +219,7 @@ with IsdsClient("uzivatel", "heslo", "test") as c:
 
 **Používáte-li verzi 0.4.2, aktualizujte server i průvodce na 0.4.3 nebo novější.** Verze 0.4.2 u profilu `send_sent` s výjimkou `allow_read_rights` nezablokovala výpis přijatých zpráv, když měl účet právo čtení.
 
-1. Ukončete starší server. V konfiguraci klienta změňte verzi v argumentu `uvx` na `isds-mcp@0.4.3` a klienta restartujte.
+1. Ukončete starší server. V konfiguraci klienta změňte verzi v argumentu `uvx` na `isds-mcp@0.5.0` a klienta restartujte.
 2. Pokud používáte samostatný [průvodce](https://github.com/LexaurinTheDog/isds-mcp/releases/tag/v0.4.3), zvolte stejnou verzi jako u serveru. Při změně nebo odstranění profilu použijte původní úložiště přihlašovacích údajů. Změna úložiště nesmaže údaje z původního úložiště.
 3. Při přechodu z verze 0.4.0 nebo starší připravte a schvalte původní koncepty znovu. Uložené profily lze načíst, ale po jejich novém uložení už server verze 0.4.0 nenajde přihlašovací údaje.
 
