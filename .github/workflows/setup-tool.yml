@@ -35,7 +35,7 @@ jobs:
           targets: ${{ matrix.target }}
           components: clippy
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config gnome-keyring dbus-x11
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libfontconfig1-dev libxkbcommon-dev pkg-config gnome-keyring dbus-x11
       - run: cargo clippy --locked --release --all-targets --target ${{ matrix.target }} -- -D warnings
       - run: cargo test --locked --release --target ${{ matrix.target }}
       - run: cargo build --locked --release --target ${{ matrix.target }} --bin isds-setup --example interop
@@ -44,6 +44,14 @@ jobs:
         with:
           name: isds-setup-${{ matrix.target }}
           path: setup-tool/target/${{ matrix.target }}/release/${{ matrix.exe }}
+          if-no-files-found: error
+      - name: Package (.app on macOS, .desktop on Linux, zip on Windows)
+        shell: bash
+        run: ./packaging/package.sh ${{ matrix.target }} target/${{ matrix.target }}/release/${{ matrix.exe }} pkg
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pkg-${{ matrix.target }}
+          path: setup-tool/pkg/*
           if-no-files-found: error
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with: { enable-cache: false }
@@ -72,19 +80,16 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: { path: dist }
       - run: |
-          cd dist
-          for t in x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin; do
-            (cd "isds-setup-$t" && chmod +x isds-setup && tar czf "../isds-setup-$t.tar.gz" isds-setup)
-          done
-          (cd isds-setup-x86_64-pc-windows-msvc && zip -q ../isds-setup-x86_64-pc-windows-msvc.zip isds-setup.exe)
+          mkdir out && cp dist/pkg-*/* out/ && cd out
+          ls -l
           sha256sum isds-setup-*.zip isds-setup-*.tar.gz > SHA256SUMS
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-path: "dist/isds-setup-*.zip, dist/isds-setup-*.tar.gz"
+          subject-path: "out/isds-setup-*.zip, out/isds-setup-*.tar.gz"
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
           gh release create "$TAG_NAME" --verify-tag --draft --generate-notes -R "$REPO" \
-            dist/isds-setup-*.zip dist/isds-setup-*.tar.gz dist/SHA256SUMS
+            out/isds-setup-*.zip out/isds-setup-*.tar.gz out/SHA256SUMS

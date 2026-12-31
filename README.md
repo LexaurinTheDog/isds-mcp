@@ -51,12 +51,23 @@ Nejjednodušší je průvodce **isds-setup**: jeden malý program bez instalace 
 
 | Systém | Soubor | Spuštění |
 |---|---|---|
-| macOS (Apple Silicon) | `isds-setup-aarch64-apple-darwin.tar.gz` | rozbalit, `./isds-setup` |
-| macOS (Intel) | `isds-setup-x86_64-apple-darwin.tar.gz` | rozbalit, `./isds-setup` |
+| macOS (Apple Silicon) | `isds-setup-aarch64-apple-darwin.app.zip` | rozbalit, dvojklik na `isds-setup.app` (do podepsání viz níže) |
+| macOS (Intel) | `isds-setup-x86_64-apple-darwin.app.zip` | rozbalit, dvojklik na `isds-setup.app` |
 | Windows | `isds-setup-x86_64-pc-windows-msvc.zip` | rozbalit, dvojklik na `isds-setup.exe` |
-| Linux | `isds-setup-x86_64-unknown-linux-gnu.tar.gz` | rozbalit, `./isds-setup` (bez klíčenky: `./isds-setup --soubor`) |
+| Linux | `isds-setup-x86_64-unknown-linux-gnu.tar.gz` | rozbalit, `./nainstalovat.sh` (přidá průvodce do nabídky aplikací), nebo rovnou `./isds-setup --gui` |
+
+Pro terminál jsou pro macOS k dispozici i samotné programy `isds-setup-<cíl>.tar.gz` (`./isds-setup --cli`), na Linuxu bez klíčenky `./isds-setup --soubor`.
+
+Aplikace pro macOS je zatím podepsaná jen lokálně (ad hoc), ne certifikátem Apple Developer ID a bez notarizace. macOS ji proto při prvním spuštění zablokuje: otevřete **Nastavení systému › Soukromí a zabezpečení** a u hlášky o `isds-setup` zvolte **Přesto otevřít**. Podepsaná a notarizovaná verze bude následovat. Windows SmartScreen může u nepodepsaného `isds-setup.exe` zobrazit varování: **Další informace › Přesto spustit**.
 
 Kontrolní součty jsou v souboru `SHA256SUMS` u vydání. Průvodce má pět kroků, údaje se zadávají bez zobrazení, ověří se zpětným čtením a v paměti se po uložení přepíší nulami. Zdrojový kód je ve složce [`setup-tool/`](setup-tool/).
+
+**Grafický průvodce.** Spuštěný dvojklikem (nebo s volbou `--gui`) otevře `isds-setup` okno se třemi kroky: přidat schránku, ověřit přihlášení a připojit aplikaci. Z terminálu se spustí textový průvodce, vynutit ho lze volbou `--cli`. Okno:
+
+- ověří přihlášení heslem i Mobilním klíčem přímo, bez Pythonu, a to jen operacemi `GetOwnerInfoFromLogin` a `GetUserInfoFromLogin`, které nezpůsobují doručení; profil uloží až po úspěšném ověření (nebo na výslovnou volbu „Uložit bez ověření“);
+- ukáže práva účtu a omezený profil s účtem, který smí číst přijaté zprávy, neuloží;
+- zapíše nastavení serveru do Claude Desktop, Cursoru nebo Codexu, se zálohou původního souboru, včetně složky s podáními a povolení odesílání;
+- vykresluje se procesorem bez grafické karty, takže funguje i přes vzdálenou plochu a ve virtuálních strojích.
 
 Na macOS se při spuštění serveru objeví dialog Klíčenky „python chce použít důvěrné informace…“. Zvolte **Povolit**, ne „Vždy povolit“: Klíčenka povoluje přístup programu `python`, ne konkrétnímu serveru, takže „Vždy povolit“ by bez dotazu pustil k heslu i jiný skript spuštěný stejným Pythonem (například agentem). Na Windows a Linuxu může položku číst každý proces přihlášeného uživatele.
 
@@ -76,7 +87,7 @@ Další příkazy: `isds-mcp profiles`, `isds-mcp login <profil>` (test přihlá
 
 #### Claude Code
 ```bash
-claude mcp add isds -- uvx isds-mcp@0.4.3
+claude mcp add isds -- uvx isds-mcp@0.5.0
 ```
 Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```
@@ -87,7 +98,7 @@ Skill pro Claude (plugin s instrukcemi, bez kódu) je ve složce `plugin/`:
 ```toml
 [mcp_servers.isds]
 command = "uvx"
-args = ["isds-mcp@0.4.3"]
+args = ["isds-mcp@0.5.0"]
 ```
 
 #### Claude Desktop
@@ -95,7 +106,7 @@ Podrobný ověřený návod: [docs/claude-desktop.md](docs/claude-desktop.md). N
 
 #### Cursor, Gemini CLI, VS Code
 ```json
-{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.4.3"] } } }
+{ "mcpServers": { "isds": { "command": "uvx", "args": ["isds-mcp@0.5.0"] } } }
 ```
 
 ## Přihlášení
@@ -208,7 +219,7 @@ with IsdsClient("uzivatel", "heslo", "test") as c:
 
 **Používáte-li verzi 0.4.2, aktualizujte server i průvodce na 0.4.3 nebo novější.** Verze 0.4.2 u profilu `send_sent` s výjimkou `allow_read_rights` nezablokovala výpis přijatých zpráv, když měl účet právo čtení.
 
-1. Ukončete starší server. V konfiguraci klienta změňte verzi v argumentu `uvx` na `isds-mcp@0.4.3` a klienta restartujte.
+1. Ukončete starší server. V konfiguraci klienta změňte verzi v argumentu `uvx` na `isds-mcp@0.5.0` a klienta restartujte.
 2. Pokud používáte samostatný [průvodce](https://github.com/LexaurinTheDog/isds-mcp/releases/tag/v0.4.3), zvolte stejnou verzi jako u serveru. Při změně nebo odstranění profilu použijte původní úložiště přihlašovacích údajů. Změna úložiště nesmaže údaje z původního úložiště.
 3. Při přechodu z verze 0.4.0 nebo starší připravte a schvalte původní koncepty znovu. Uložené profily lze načíst, ale po jejich novém uložení už server verze 0.4.0 nenajde přihlašovací údaje.
 

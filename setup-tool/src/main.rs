@@ -8,28 +8,22 @@
 //!   `isds-mcp:<profil>:<revize>:<username|secret>`, účet `isds-mcp`; profily v `~/.isds-mcp/profiles.json`.
 
 use std::env;
-use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
-use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod profile;
 mod store;
+#[cfg(feature = "gui")]
+mod clients;
+#[cfg(feature = "gui")]
+mod gui;
+#[cfg(feature = "gui")]
+mod verify;
 
-use serde_json::{json, Value};
+use serde_json::json;
+use profile::{read_profiles, save_profile, state_dir, valid_profile};
 use store::Store;
 use zeroize::Zeroizing;
-
-fn state_dir() -> PathBuf {
-    if let Ok(d) = env::var("ISDS_STATE_DIR") {
-        if !d.trim().is_empty() {
-            return PathBuf::from(d);
-        }
-    }
-    let home = env::var_os("HOME")
-        .or_else(|| env::var_os("USERPROFILE"))
-        .expect("Nelze zjistit domovskou složku");
-    PathBuf::from(home).join(".isds-mcp")
-}
 
 fn ask(prompt: &str, default: Option<&str>, choices: &[&str]) -> String {
     let stdin = io::stdin();
@@ -59,116 +53,54 @@ fn ask(prompt: &str, default: Option<&str>, choices: &[&str]) -> String {
     }
 }
 
-fn valid_profile(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 32
-        && name
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-}
-
-// ---------------------------------------------------------------- profiles.json
-
-fn read_profiles(path: &Path) -> Result<Value, String> {
-    let data: Value = match fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text).map_err(|e| e.to_string())?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => json!({"default": null, "profiles": {}}),
-        Err(e) => return Err(e.to_string()),
-    };
-    if !data["profiles"].is_object() {
-        return Err("Neplatný soubor profiles.json.".into());
-    }
-    Ok(data)
-}
-
-fn remove_credentials(store: &Store, key: &str) -> Result<(), String> {
-    let secret = store.remove(&format!("{key}:secret"));
-    let username = store.remove(&format!("{key}:username"));
-    secret.and(username)
-}
-
-fn save_profile(
-    dir: &Path,
-    mut data: Value,
-    name: &str,
-    mut profile: Value,
-    make_default: bool,
-    store: &Store,
-    credentials: (&str, &str),
-) -> Result<PathBuf, String> {
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    if fs::symlink_metadata(dir).map_err(|e| e.to_string())?.file_type().is_symlink() {
-        return Err(format!("{} je symbolický odkaz, odmítám ho použít.", dir.display()));
-    }
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true).write(true).create(true).truncate(false);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-        opts.mode(0o600).custom_flags(libc::O_NOFOLLOW);
-    }
-    let lock = opts.open(dir.join("profiles.lock")).map_err(|e| e.to_string())?;
-    lock.lock().map_err(|e| e.to_string())?;
-    let path = dir.join("profiles.json");
-    if data != read_profiles(&path)? {
-        return Err("Profily se mezitím změnily. Spusťte průvodce znovu.".into());
-    }
-    let old = match data["profiles"].get(name) {
-        None => None,
-        Some(entry) => match entry.get("revision") {
-            None => Some(name.to_string()),
-            Some(Value::String(rev)) if rev.len() == 32 && rev.bytes().all(|c| c.is_ascii_hexdigit()) => {
-                Some(format!("{name}:{rev}"))
-            }
-            _ => return Err("Neplatná revize profilu.".into()),
-        },
-    };
-    let mut nonce = [0; 16];
-    getrandom::getrandom(&mut nonce).map_err(|e| e.to_string())?;
-    let revision = format!("{:032x}", u128::from_be_bytes(nonce));
-    let key = format!("{name}:{revision}");
-    profile["revision"] = json!(revision);
-    data["profiles"][name] = profile;
-    if make_default || data["default"].is_null() {
-        data["default"] = json!(name);
-    }
-    let txt = serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?;
-    let result = (|| {
-        for (item, value) in [("username", credentials.0), ("secret", credentials.1)] {
-            let entry = format!("{key}:{item}");
-            store.set(&entry, value)?;
-            if !store.check(&entry, value) {
-                return Err("Uložené údaje se nepodařilo ověřit.".into());
-            }
-        }
-        store::write_private(&path, txt.as_bytes())
-    })();
-    if let Err(e) = result {
-        // Keep the original error; a failed rollback is reported next to it, not instead of it.
-        if let Err(r) = remove_credentials(store, &key) {
-            return Err(format!("{e} (Částečně uložené údaje se nepodařilo odstranit: {r})"));
-        }
-        return Err(e);
-    }
-    if let Some(previous) = old {
-        if let Err(e) = remove_credentials(store, &previous) {
-            return Err(format!("Nový profil byl uložen. Staré údaje se nepodařilo odstranit: {e}"));
-        }
-    }
-    Ok(path)
-}
-
 // ---------------------------------------------------------------- main
+
+/// Windows: true when the program got its own fresh console, i.e. it was started by a double-click.
+#[cfg(all(windows, feature = "gui"))]
+fn own_console() -> bool {
+    let mut ids = [0u32; 2];
+    // SAFETY: the buffer is valid for two u32 values, as passed in the length argument.
+    unsafe { windows_sys::Win32::System::Console::GetConsoleProcessList(ids.as_mut_ptr(), 2) == 1 }
+}
+
+#[cfg(feature = "gui")]
+fn want_gui(args: &[String]) -> bool {
+    if args.iter().any(|a| a == "--gui") {
+        return true;
+    }
+    if args.iter().any(|a| a == "--cli" || a == "--soubor" || a == "--file") {
+        return false;
+    }
+    #[cfg(windows)]
+    if own_console() {
+        return true;
+    }
+    !io::stdin().is_terminal()
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.iter().any(|a| a == "-h" || a == "--help") {
         println!("isds-setup – uloží přihlašovací údaje k datové schránce do klíčenky systému.\n\n\
-                  Použití: isds-setup [--soubor]\n\n\
+                  Použití: isds-setup [--gui | --cli] [--soubor]\n\n\
+                  --gui      otevřít okno průvodce (výchozí při spuštění dvojklikem)\n\
+                  --cli      průvodce v terminálu (výchozí při spuštění z terminálu)\n\
                   --soubor   jen Linux/macOS bez klíčenky: uložit do ~/.isds-mcp/secrets.json (práva 0600)");
         return ExitCode::SUCCESS;
     }
+    #[cfg(feature = "gui")]
+    if want_gui(&args) {
+        #[cfg(windows)]
+        if own_console() {
+            // SAFETY: detaching from a console the process owns has no preconditions.
+            unsafe { windows_sys::Win32::System::Console::FreeConsole() };
+        }
+        return gui::run();
+    }
+    run_cli(args)
+}
+
+fn run_cli(args: Vec<String>) -> ExitCode {
     if !io::stdin().is_terminal() {
         eprintln!("isds-setup je interaktivní a musí ho spustit člověk v terminálu.");
         return ExitCode::from(2);
@@ -319,6 +251,8 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::fs;
     #[cfg(unix)]
     use store::{file_load, file_set};
 
