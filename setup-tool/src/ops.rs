@@ -213,7 +213,9 @@ pub fn find_box(s: &Session, box_id: &str) -> Result<Option<(String, String)>, V
                 .join(" ");
             let addr = [text(info, "adStreet"), text(info, "adCity")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
             let name = if firm.is_empty() { person } else { firm };
-            return Ok(Some((if addr.is_empty() { name } else { format!("{name}, {addr}") }, ty.to_string())));
+            // Skutečný typ z odpovědi (např. PFO_ADVOK); ISDS u hledání podle ID typ v dotazu nevynucuje.
+            let real = Some(text(info, "dbType")).filter(|t| !t.is_empty()).unwrap_or_else(|| ty.to_string());
+            return Ok(Some((if addr.is_empty() { name } else { format!("{name}, {addr}") }, real)));
         }
     }
     Ok(no_pdz.map(|ty| {

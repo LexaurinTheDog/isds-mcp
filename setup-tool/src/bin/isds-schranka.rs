@@ -597,11 +597,46 @@ fn main() -> ExitCode {
         );
     });
 
-    // Debug builds only: open a given page for screenshots.
+    // Debug builds only: open a given page with sample data for screenshots (no network, no credentials).
     #[cfg(debug_assertions)]
     if let Some(p) = std::env::var("ISDS_SCHRANKA_DEBUG_PAGE").ok().and_then(|v| v.parse::<i32>().ok()) {
-        app.set_box_label("Ukázková schránka s.r.o. (abc1234)".into());
-        app.set_page(p);
+        let sample = |id: &str, t: &str, who: &str, subj: &str, st: i32| Envelope {
+            dm_id: id.into(), delivery_time: t.into(), sender: who.into(), sender_box: "abc1234".into(),
+            recipient: who.into(), recipient_box: "xyz7890".into(), subject: subj.into(), status: st, ..Default::default()
+        };
+        let inbox = vec![
+            sample("1820090001", "2026-12-30T09:41:00", "Obvodní soud pro Prahu 5", "Usnesení – 12 C 345/2026", 6),
+            sample("1820090002", "2026-12-29T14:05:00", "Finanční úřad pro hlavní město Prahu", "Výzva k podání vysvětlení", 7),
+            sample("1820090003", "2026-12-22T08:12:00", "Česká správa sociálního zabezpečení", "Potvrzení o přijetí podání", 5),
+        ];
+        app.set_profiles(ModelRc::new(VecModel::from(vec![
+            ProfileItem { name: "kancelar".into(), detail: "Ukázková kancelář s.r.o. (abc1234) · jméno a heslo".into() },
+            ProfileItem { name: "osobni".into(), detail: "Jan Ukázka (def5678) · Mobilní klíč".into() },
+        ])));
+        app.set_box_label("Ukázková kancelář s.r.o. (abc1234)".into());
+        app.set_received(rows(&inbox, true));
+        app.set_sent(rows(&inbox, false));
+        app.set_d_subject("Usnesení – 12 C 345/2026".into());
+        app.set_d_meta("Odesílatel: Obvodní soud pro Prahu 5 (abc1234)\nDodáno: 30.12.2026 09:41   ID zprávy: 1820090001".into());
+        app.set_d_received(true);
+        let files = vec![
+            Attachment { name: "usneseni.pdf".into(), mime: String::new(), content: vec![0; 156_148] },
+            Attachment { name: "pouceni.pdf".into(), mime: String::new(), content: vec![0; 41_000] },
+        ];
+        app.set_d_files(file_rows(&files));
+        app.set_n_recipient("xyz7890".into());
+        app.set_n_recipient_name("Obvodní soud pro Prahu 5, Praha 5 (typ OVM)".into());
+        app.set_n_subject("Návrh na vydání platebního rozkazu".into());
+        app.set_n_files(file_rows(&files));
+        app.set_confirm_text("Z: Ukázková kancelář s.r.o. (abc1234)\nAdresát: xyz7890 – Obvodní soud pro Prahu 5, Praha 5 (typ OVM)\nVěc: Návrh na vydání platebního rozkazu\nDokumenty (2, celkem 192 kB):\n  • usneseni.pdf (152 kB)\n  • pouceni.pdf (40 kB)".into());
+        match p {
+            20..=22 => {
+                app.set_inbox_confirmed(true);
+                app.set_tab(p - 20);
+                app.set_page(2);
+            }
+            p => app.set_page(p),
+        }
     }
 
     let r = app.run();
