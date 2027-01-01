@@ -191,9 +191,15 @@ pub fn signed_delivery_info(s: &Session, dm_id: &str) -> Result<Vec<u8>, VerifyE
 /// Název a typ schránky podle ID (FindDataBox vyžaduje typ, zkouší se postupně).
 pub fn find_box(s: &Session, box_id: &str) -> Result<Option<(String, String)>, VerifyError> {
     let id = valid_box_id(box_id).ok_or_else(|| VerifyError::Unavailable("ID schránky má 7 znaků (a–z, 0–9).".into()))?;
+    let mut no_pdz = None;
     for ty in ["OVM", "PO", "PFO", "FO"] {
         let body = format!("<v20:dbOwnerInfo>{}{}</v20:dbOwnerInfo>", el("dbID", &id), el("dbType", ty));
-        let (xml, code) = s.call("/DS/df", "FindDataBox", &body, MAX_LIST, &["0000", "0002", "0003"])?;
+        // 0002 nenalezeno, 0003 příliš mnoho výsledků, 0009 schránka nepřijímá poštovní datové zprávy od odesílatele
+        let (xml, code) = s.call("/DS/df", "FindDataBox", &body, MAX_LIST, &["0000", "0002", "0003", "0009"])?;
+        if code == "0009" {
+            no_pdz = Some(ty);
+            continue;
+        }
         if code != "0000" {
             continue;
         }
@@ -210,7 +216,9 @@ pub fn find_box(s: &Session, box_id: &str) -> Result<Option<(String, String)>, V
             return Ok(Some((if addr.is_empty() { name } else { format!("{name}, {addr}") }, ty.to_string())));
         }
     }
-    Ok(None)
+    Ok(no_pdz.map(|ty| {
+        ("Schránka existuje, ale ISDS hlásí, že do ní od vás nelze poslat poštovní datovou zprávu (kód 0009). Odeslání sem neprojde.".to_string(), ty.to_string())
+    }))
 }
 
 pub struct Outgoing {
@@ -394,5 +402,46 @@ mod live {
             other => panic!("čekáno odmítnutí, přišlo {:?}", other.map(|v| v.len())),
         }
         assert!(matches!(find_box(&s, "abc1234"), Err(VerifyError::Rejected(_))));
+    }
+}
+
+#[cfg(test)]
+mod live_prod {
+    use super::*;
+
+    /// Ostrá schránka, jen nedoručující operace; vypisuje pouze počty a velikosti.
+    /// ISDS_LIVE_PROFILE=<profil> cargo test --bin isds-schranka live_prod -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn prod_non_delivering() {
+        let name = std::env::var("ISDS_LIVE_PROFILE").expect("ISDS_LIVE_PROFILE");
+        let home = std::env::var("HOME").unwrap();
+        let load = |dir: &str| crate::profile::read_profiles(&std::path::Path::new(&home).join(dir).join("profiles.json")).unwrap();
+        // 1) izolace: aplikace ve vlastním jmenném prostoru profil isds-mcp nevidí
+        assert!(load(".isds-schranka")["profiles"].get(&name).is_none(), "profil je i v ~/.isds-schranka");
+        println!("izolace: profil v ~/.isds-schranka není");
+        let p = load(".isds-mcp")["profiles"][&name].clone();
+        assert_eq!(p["method"], "password", "test je jen pro heslo");
+        let key = format!("{name}:{}", p["revision"].as_str().unwrap());
+        crate::store::set_namespace("isds-schranka");
+        assert!(crate::store::Store::get(&format!("{key}:username")).is_err());
+        println!("izolace: klíčenka pod isds-schranka údaje nevrací");
+        // 2) přímé čtení položek isds-mcp jen pro tento test
+        let entry = |item: &str| {
+            keyring::Entry::new(&format!("isds-mcp:{key}:{item}"), "isds-mcp").unwrap().get_password().map(zeroize::Zeroizing::new).unwrap()
+        };
+        let s = Session::password(&entry("username"), &entry("secret"), p["environment"] == "test");
+        let acc = s.account().unwrap();
+        println!("přihlášení: OK, schránka {}", acc.box_id);
+        let sent = list(&s, false, 5).unwrap();
+        println!("odeslané: {} zpráv (limit 5)", sent.len());
+        let found = find_box(&s, &acc.box_id).unwrap();
+        println!("vyhledání vlastní schránky: {}", match &found { Some((n, _)) if n.contains("0009") => "existuje, nepřijímá PDZ (0009)", Some(_) => "nalezena", None => "nenalezena" });
+        if let Some(m) = sent.first() {
+            let zfo = signed_zfo(&s, &m.dm_id, false).unwrap();
+            println!("ZFO první odeslané zprávy: {} B, podpis PKCS#7: {}", zfo.len(), zfo.first() == Some(&0x30));
+            let dd = signed_delivery_info(&s, &m.dm_id).unwrap();
+            println!("doručenka: {} B", dd.len());
+        }
     }
 }
