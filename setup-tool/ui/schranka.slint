@@ -82,6 +82,7 @@ export component SchrankaApp inherits Window {
             if profiles.length == 0: Note { text: "Zatím nemáte uloženou žádnou schránku."; }
             ScrollView {
                 VerticalLayout {
+                    alignment: start;
                     spacing: 6px;
                     for p in profiles: HorizontalBox {
                         padding: 0;
@@ -211,6 +212,7 @@ export component SchrankaApp inherits Window {
                 }
                 ScrollView {
                     VerticalLayout {
+                        alignment: start;
                         for f[i] in n-files: HorizontalBox {
                             padding: 0;
                             Text { text: f.name; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
@@ -236,6 +238,8 @@ export component SchrankaApp inherits Window {
             Text { text: d-received ? "Přílohy" : "Přílohy odeslané zprávy jsou obsažené v podepsané zprávě ZFO."; font-weight: 600; wrap: word-wrap; }
             ScrollView {
                 VerticalLayout {
+                    alignment: start;
+                    spacing: 4px;
                     for f in d-files: HorizontalLayout {
                         spacing: 10px;
                         Text { text: f.name; overflow: elide; horizontal-stretch: 1; }
