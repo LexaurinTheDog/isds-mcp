@@ -1,12 +1,13 @@
 #!/bin/sh
-# Nainstaluje isds-setup do ~/.local/bin a přidá ho do nabídky aplikací (jen pro aktuálního uživatele).
+# Nainstaluje program (isds-setup nebo isds-schranka) do ~/.local/bin a přidá ho do nabídky aplikací (jen pro aktuálního uživatele).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+name=$(basename "$(ls "$here"/*.desktop | head -1)" .desktop)
 bin="$HOME/.local/bin"
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 mkdir -p "$bin" "$apps"
-install -m 755 "$here/isds-setup" "$bin/isds-setup"
-sed "s|@BIN@|$bin/isds-setup|" "$here/isds-setup.desktop" > "$apps/isds-setup.desktop"
-chmod 644 "$apps/isds-setup.desktop"
+install -m 755 "$here/$name" "$bin/$name"
+sed "s|@BIN@|$bin/$name|" "$here/$name.desktop" > "$apps/$name.desktop"
+chmod 644 "$apps/$name.desktop"
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$apps" >/dev/null 2>&1 || true
-echo "Hotovo. Průvodce najdete v nabídce aplikací jako „Datové schránky – nastavení“."
+echo "Hotovo. Program najdete v nabídce aplikací ($(sed -n 's/^Name=//p' "$here/$name.desktop"))."

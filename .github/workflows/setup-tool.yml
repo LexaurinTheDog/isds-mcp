@@ -38,7 +38,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev libfontconfig1-dev libxkbcommon-dev pkg-config gnome-keyring dbus-x11
       - run: cargo clippy --locked --release --all-targets --target ${{ matrix.target }} -- -D warnings
       - run: cargo test --locked --release --target ${{ matrix.target }}
-      - run: cargo build --locked --release --target ${{ matrix.target }} --bin isds-setup --example interop
+      - run: cargo build --locked --release --target ${{ matrix.target }} --bin isds-setup --bin isds-schranka --example interop
       # upload the release binary before any Python dependency is installed in this job
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -47,7 +47,11 @@ jobs:
           if-no-files-found: error
       - name: Package (.app on macOS, .desktop on Linux, zip on Windows)
         shell: bash
-        run: ./packaging/package.sh ${{ matrix.target }} target/${{ matrix.target }}/release/${{ matrix.exe }} pkg
+        run: |
+          ext=""; [[ "${{ matrix.target }}" == *windows* ]] && ext=".exe"
+          for app in isds-setup isds-schranka; do
+            ./packaging/package.sh ${{ matrix.target }} target/${{ matrix.target }}/release/$app$ext pkg $app
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: pkg-${{ matrix.target }}
@@ -82,14 +86,14 @@ jobs:
       - run: |
           mkdir out && cp dist/pkg-*/* out/ && cd out
           ls -l
-          sha256sum isds-setup-*.zip isds-setup-*.tar.gz > SHA256SUMS
+          sha256sum isds-*.zip isds-*.tar.gz > SHA256SUMS
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-path: "out/isds-setup-*.zip, out/isds-setup-*.tar.gz"
+          subject-path: "out/isds-*.zip, out/isds-*.tar.gz"
       - env:
           GH_TOKEN: ${{ github.token }}
           TAG_NAME: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
           gh release create "$TAG_NAME" --verify-tag --draft --generate-notes -R "$REPO" \
-            out/isds-setup-*.zip out/isds-setup-*.tar.gz out/SHA256SUMS
+            out/isds-*.zip out/isds-*.tar.gz out/SHA256SUMS

@@ -15,6 +15,19 @@ use zeroize::Zeroizing;
 
 pub const SERVICE: &str = "isds-mcp";
 
+static NAMESPACE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Název služby v klíčence a složky s profily. isds-setup používá "isds-mcp" (sdílí je se serverem),
+/// samostatná aplikace "isds-schranka", takže její údaje server pro agenta nenajde.
+#[allow(dead_code)]
+pub fn set_namespace(ns: &'static str) {
+    let _ = NAMESPACE.set(ns);
+}
+
+pub fn namespace() -> &'static str {
+    NAMESPACE.get().copied().unwrap_or(SERVICE)
+}
+
 pub enum Store {
     Keyring,
     #[cfg(unix)]
@@ -39,15 +52,15 @@ impl Store {
     }
 
     pub fn entry(key: &str) -> keyring::Result<keyring::Entry> {
-        let service = format!("{SERVICE}:{key}");
+        let service = format!("{}:{key}", namespace());
         // Windows: target name must equal the service so that Python keyring finds it.
         #[cfg(target_os = "windows")]
         {
-            keyring::Entry::new_with_target(&service, &service, SERVICE)
+            keyring::Entry::new_with_target(&service, &service, namespace())
         }
         #[cfg(not(target_os = "windows"))]
         {
-            keyring::Entry::new(&service, SERVICE)
+            keyring::Entry::new(&service, namespace())
         }
     }
 
@@ -73,6 +86,15 @@ impl Store {
                 .and_then(|m| m.get(key).and_then(|v| v.as_str()).map(|v| v == value))
                 .unwrap_or(false),
         }
+    }
+
+    /// Read a stored value (keyring only; used by the standalone app isds-schranka).
+    #[allow(dead_code)]
+    pub fn get(key: &str) -> Result<Zeroizing<String>, String> {
+        Self::entry(key)
+            .and_then(|e| e.get_password())
+            .map(Zeroizing::new)
+            .map_err(|e| format!("Údaje v klíčence nelze načíst: {e}"))
     }
 
     pub fn remove(&self, key: &str) -> Result<(), String> {

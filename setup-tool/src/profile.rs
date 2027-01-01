@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use crate::store::{self, Store};
 
 pub fn state_dir() -> PathBuf {
-    if let Ok(d) = env::var("ISDS_STATE_DIR") {
+    if let Ok(d) = env::var(if crate::store::namespace() == store::SERVICE { "ISDS_STATE_DIR" } else { "ISDS_SCHRANKA_DIR" }) {
         if !d.trim().is_empty() {
             return PathBuf::from(d);
         }
@@ -18,7 +18,7 @@ pub fn state_dir() -> PathBuf {
     let home = env::var_os("HOME")
         .or_else(|| env::var_os("USERPROFILE"))
         .expect("Nelze zjistit domovskou složku");
-    PathBuf::from(home).join(".isds-mcp")
+    PathBuf::from(home).join(format!(".{}", crate::store::namespace()))
 }
 
 pub fn valid_profile(name: &str) -> bool {

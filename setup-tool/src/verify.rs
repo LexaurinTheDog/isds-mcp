@@ -74,7 +74,13 @@ fn hosts(test: bool) -> (&'static str, &'static str) {
 }
 
 #[allow(deprecated)] // ring provider: ISDS servers do not offer post-quantum key exchange anyway
+#[allow(dead_code)]
 fn agent() -> ureq::Agent {
+    agent_with(30)
+}
+
+#[allow(deprecated)]
+fn agent_with(secs: u64) -> ureq::Agent {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
@@ -84,7 +90,7 @@ fn agent() -> ureq::Agent {
         .tls_config(tls)
         .max_redirects(0)
         .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(30)))
+        .timeout_global(Some(Duration::from_secs(secs)))
         .user_agent(concat!("isds-setup/", env!("CARGO_PKG_VERSION"), " (+https://github.com/LexaurinTheDog/isds-mcp)"))
         .build()
         .new_agent()
@@ -142,9 +148,22 @@ fn cookie(resp: &ureq::http::Response<ureq::Body>, name: &str) -> Option<String>
 }
 
 fn soap(agent: &ureq::Agent, url: &str, auth: &[(&str, &str)], operation: &str) -> Result<String, VerifyError> {
+    call(agent, url, auth, operation, "<v20:dbDummy/>", MAX_BODY, &["0000"]).map(|(b, _)| b)
+}
+
+/// One SOAP call. Returns the body and the ISDS status code (dmStatusCode or dbStatusCode).
+pub(crate) fn call(
+    agent: &ureq::Agent,
+    url: &str,
+    auth: &[(&str, &str)],
+    operation: &str,
+    body_xml: &str,
+    limit: u64,
+    ok: &[&str],
+) -> Result<(String, String), VerifyError> {
     let envelope = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?><soapenv:Envelope xmlns:soapenv=\"{SOAP_NS}\" xmlns:v20=\"{NS}\">\
-         <soapenv:Header/><soapenv:Body><v20:{operation}><v20:dbDummy/></v20:{operation}></soapenv:Body></soapenv:Envelope>"
+         <soapenv:Header/><soapenv:Body><v20:{operation}>{body_xml}</v20:{operation}></soapenv:Body></soapenv:Envelope>"
     );
     let mut req = agent.post(url).header("Content-Type", "text/xml; charset=utf-8");
     for (k, v) in auth {
@@ -160,20 +179,20 @@ fn soap(agent: &ureq::Agent, url: &str, auth: &[(&str, &str)], operation: &str) 
     if status != 200 {
         return Err(VerifyError::Unavailable(format!("ISDS odpověděl chybou HTTP {status}. Zkuste to později.")));
     }
-    let body = resp.body_mut().with_config().limit(MAX_BODY).read_to_string().map_err(net)?;
+    let body = resp.body_mut().with_config().limit(limit).read_to_string().map_err(net)?;
     if body.contains("<!DOCTYPE") || body.contains("<!ENTITY") {
         return Err(VerifyError::Unavailable("ISDS vrátil neplatnou odpověď.".into()));
     }
-    let code = tag(&body, "dbStatusCode").unwrap_or_default();
-    if code != "0000" {
-        let msg = tag(&body, "dbStatusMessage").unwrap_or_default();
+    let code = tag(&body, "dmStatusCode").or_else(|| tag(&body, "dbStatusCode")).unwrap_or_default();
+    if !ok.contains(&code.as_str()) {
+        let msg = tag(&body, "dmStatusMessage").or_else(|| tag(&body, "dbStatusMessage")).unwrap_or_default();
         return Err(if code == "0001" || msg.to_lowercase().contains("authentic") {
             VerifyError::Rejected(format!("ISDS přihlášení odmítl: {msg}"))
         } else {
             VerifyError::Unavailable(format!("ISDS vrátil chybu {code}: {msg}"))
         });
     }
-    Ok(body)
+    Ok((body, code))
 }
 
 fn account(agent: &ureq::Agent, base: &str, auth: &[(&str, &str)]) -> Result<Account, VerifyError> {
@@ -202,11 +221,59 @@ fn account(agent: &ureq::Agent, base: &str, auth: &[(&str, &str)]) -> Result<Acc
     })
 }
 
+/// Přihlášená relace pro další operace (samostatná aplikace isds-schranka).
+pub struct Session {
+    agent: ureq::Agent,
+    base: String,
+    header: (&'static str, Zeroizing<String>),
+    logout: Option<String>,
+}
+
+impl Session {
+    /// Heslo: každý požadavek nese Basic auth (nic se neposílá, dokud není volána operace).
+    pub fn password(username: &str, password: &str, test: bool) -> Session {
+        let (ws, _) = hosts(test);
+        Session { agent: agent_with(600), base: ws.into(), header: ("Authorization", basic(username, password)), logout: None }
+    }
+
+    /// Mobilní klíč: potvrzení v telefonu, pak relace s cookie (platí 30 minut od posledního použití).
+    pub fn mobile_key(
+        username: &str,
+        code: &str,
+        test: bool,
+        cancel: &AtomicBool,
+        on_waiting: impl FnOnce(),
+    ) -> Result<Session, VerifyError> {
+        let (_, portal) = hosts(test);
+        let agent = agent_with(600);
+        let cookie = mobile_key_cookie(&agent, portal, username, code, cancel, on_waiting)?;
+        let logout = format!("{portal}/as/processLogout?uri={}", pct(&format!("{portal}/apps/DS/dz")));
+        Ok(Session { agent, base: format!("{portal}/apps"), header: ("Cookie", cookie), logout: Some(logout) })
+    }
+
+    pub fn account(&self) -> Result<Account, VerifyError> {
+        account(&self.agent, &self.base, &[(self.header.0, self.header.1.as_str())])
+    }
+
+    /// SOAP operace na službě `path` (/DS/dz, /DS/dx, /DS/df, /DS/DsManage).
+    #[allow(dead_code)]
+    pub fn call(&self, path: &str, operation: &str, body_xml: &str, limit: u64, ok: &[&str]) -> Result<(String, String), VerifyError> {
+        let url = format!("{}{path}", self.base);
+        call(&self.agent, &url, &[(self.header.0, self.header.1.as_str())], operation, body_xml, limit, ok)
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        if let Some(url) = &self.logout {
+            let _ = self.agent.get(url).header(self.header.0, self.header.1.as_str()).call();
+        }
+    }
+}
+
 /// Ověření jménem a heslem (Basic auth na ws1.*).
 pub fn password(username: &str, password: &str, test: bool) -> Result<Account, VerifyError> {
-    let (ws, _) = hosts(test);
-    let auth = basic(username, password);
-    account(&agent(), ws, &[("Authorization", auth.as_str())])
+    Session::password(username, password, test).account()
 }
 
 /// Ověření Mobilním klíčem. `on_waiting` se zavolá, jakmile ISDS odeslal notifikaci do telefonu.
@@ -217,8 +284,18 @@ pub fn mobile_key(
     cancel: &AtomicBool,
     on_waiting: impl FnOnce(),
 ) -> Result<Account, VerifyError> {
-    let (_, portal) = hosts(test);
-    let agent = agent();
+    let session = Session::mobile_key(username, code, test, cancel, on_waiting)?;
+    session.account() // Drop odhlásí relaci
+}
+
+fn mobile_key_cookie(
+    agent: &ureq::Agent,
+    portal: &str,
+    username: &str,
+    code: &str,
+    cancel: &AtomicBool,
+    on_waiting: impl FnOnce(),
+) -> Result<Zeroizing<String>, VerifyError> {
     let auth = basic(username, code);
     let login_url = format!(
         "{portal}/as/processLogin?type=mep-ws&applicationName=isds-mcp&uri={}",
@@ -273,11 +350,7 @@ pub fn mobile_key(
     let session = cookie(&r, "IPCZ-X-COOKIE")
         .map(Zeroizing::new)
         .ok_or_else(|| VerifyError::Unavailable("ISDS po potvrzení nevrátil přihlašovací relaci.".into()))?;
-    let sess = Zeroizing::new(format!("IPCZ-X-COOKIE={}", session.as_str()));
-    let result = account(&agent, &format!("{portal}/apps"), &[("Cookie", sess.as_str())]);
-    let logout = format!("{portal}/as/processLogout?uri={}", pct(&format!("{portal}/apps/DS/dz")));
-    let _ = agent.get(&logout).header("Cookie", sess.as_str()).call();
-    result
+    Ok(Zeroizing::new(format!("IPCZ-X-COOKIE={}", session.as_str())))
 }
 
 #[cfg(test)]
