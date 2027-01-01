@@ -445,3 +445,88 @@ mod live_prod {
         }
     }
 }
+
+#[cfg(test)]
+mod live_prod_send {
+    use super::*;
+
+    fn test_pdf() -> Vec<u8> {
+        let text = "(Test aplikace isds-schranka - neni treba reagovat) Tj";
+        let stream = format!("BT /F1 14 Tf 60 760 Td {text} ET");
+        let objs = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+            format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+        ];
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offs = vec![];
+        for (i, o) in objs.iter().enumerate() {
+            offs.push(out.len());
+            out.extend(format!("{} 0 obj\n{o}\nendobj\n", i + 1).bytes());
+        }
+        let xref = out.len();
+        out.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).bytes());
+        for o in offs {
+            out.extend(format!("{o:010} 00000 n \n").bytes());
+        }
+        out.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).bytes());
+        out
+    }
+
+    /// Ostrá schránka: DORUČÍ dodané zprávy (načtení seznamu doručených) a ODEŠLE 2 PDZ (20 Kč).
+    /// Spouští se jen s ISDS_LIVE_SEND=ano. Vypisuje počty, velikosti a ID zpráv, žádný obsah.
+    #[test]
+    #[ignore]
+    fn prod_deliver_and_send() {
+        assert_eq!(std::env::var("ISDS_LIVE_SEND").as_deref(), Ok("ano"), "chybí ISDS_LIVE_SEND=ano");
+        let name = std::env::var("ISDS_LIVE_PROFILE").expect("ISDS_LIVE_PROFILE");
+        let home = std::env::var("HOME").unwrap();
+        let data = crate::profile::read_profiles(&std::path::Path::new(&home).join(".isds-mcp/profiles.json")).unwrap();
+        let p = data["profiles"][&name].clone();
+        assert_eq!(p["method"], "password");
+        let key = format!("{name}:{}", p["revision"].as_str().unwrap());
+        let entry = |item: &str| {
+            keyring::Entry::new(&format!("isds-mcp:{key}:{item}"), "isds-mcp").unwrap().get_password().map(zeroize::Zeroizing::new).unwrap()
+        };
+        let s = Session::password(&entry("username"), &entry("secret"), p["environment"] == "test");
+        let acc = s.account().unwrap();
+        println!("přihlášení: OK, schránka {}", acc.box_id);
+
+        // Doručení: seznam doručených (dodané zprávy se tím doručí).
+        let rec = list(&s, true, 1000).unwrap();
+        println!("doručené: {} zpráv", rec.len());
+        if let Some(m) = rec.first() {
+            let (env, files) = download_received(&s, &m.dm_id).unwrap();
+            let total: usize = files.iter().map(|f| f.content.len()).sum();
+            println!("nejnovější doručená: stav {}, {} příloh, {} B", status_text(env.status), files.len(), total);
+            let dir = std::env::temp_dir().join("isds-schranka-test");
+            std::fs::create_dir_all(&dir).unwrap();
+            for (i, f) in files.iter().enumerate() {
+                let path = unique_path(&dir, &safe_filename(&f.name, &format!("priloha_{}", i + 1)));
+                std::fs::write(&path, &f.content).unwrap();
+            }
+            println!("přílohy uloženy do {} (názvy nevypisuji)", dir.display());
+            println!("ZFO doručené: {} B", signed_zfo(&s, &m.dm_id, true).unwrap().len());
+        }
+
+        // Odeslání: 2 PDZ s jednostránkovým testovacím PDF.
+        let pdf = test_pdf();
+        for id in ["cfiuk4i", "y2btkj3"] {
+            let found = find_box(&s, id).unwrap();
+            println!("adresát {id}: {}", found.as_ref().map(|(n, t)| format!("{n} ({t})")).unwrap_or_else(|| "nenalezen".into()));
+            let m = Outgoing {
+                recipient: id.into(),
+                subject: "Test aplikace isds-schranka – není třeba reagovat".into(),
+                to_hands: String::new(),
+                personal_delivery: false,
+                files: vec![Attachment { name: "test-isds-schranka.pdf".into(), mime: "application/pdf".into(), content: pdf.clone() }],
+            };
+            match send(&s, &m) {
+                Ok(dm) => println!("odesláno do {id}: ID zprávy {dm}"),
+                Err(e) => println!("odeslání do {id} selhalo: {}", e.message()),
+            }
+        }
+    }
+}
